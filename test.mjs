@@ -1,9 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { seal, unseal, batches, copy } from './app.js'
+import { seal, unseal, batches, copy, entries, matching, remove, merge, dump, adoptLegacy, legacyKey, groups, addGroup, setGroup, DEFAULTS, keyOf, fit, METHODS } from './core.js'
 
 const m = (id, t = 'message') => ({ id, raw: { _: t } })
-const mem = () => { const o = {}; return { getItem: k => o[k] ?? null, setItem: (k, v) => { o[k] = String(v) } } }
+const mem = () => { const o = {}; return { getItem: k => o[k] ?? null, setItem: (k, v) => { o[k] = String(v) }, removeItem: k => { delete o[k] } } }
 
 test('cofre cifra e recusa senha errada', async () => {
   const s = await seal('senha-bem-longa', { a: 1 })
@@ -24,13 +24,158 @@ test('ordem, serviço ignorado, espera sem duplicar e retomada', async () => {
       sent.push(...messages)
     },
   }
-  const run = () => copy({ tg, store, ck: 'k', stop: () => false, sleep: async () => {} })
+  const run = () => copy({ tg, store, key: '1>2>anon', stop: () => false, sleep: async () => {} })
   await run(); history.unshift(m(4)); await run()
   assert.deepEqual(sent, [1, 3, 4])
 })
 test('erro definitivo não avança o ponto de retomada', async () => {
   const store = mem()
   const tg = { async *iterHistory() { yield m(1) }, async forwardMessagesById() { throw Error('CHAT_FORWARDS_RESTRICTED') } }
-  await assert.rejects(copy({ tg, store, ck: 'k', stop: () => false, sleep: async () => {} }), /RESTRICTED/)
-  assert.equal(store.getItem('k'), null)
+  await assert.rejects(copy({ tg, store, key: '1>2>anon', stop: () => false, sleep: async () => {} }), /não permite encaminhar/)
+  assert.equal(store.getItem('hist'), null)
+})
+
+const base = (tg, store, extra) => ({ tg, store, key: '1>2>anon', stop: () => false, sleep: async () => {}, ...extra })
+const fake = (ids, sent, bad = []) => ({
+  async *iterHistory() { for (const i of [...ids].reverse()) yield m(i) },
+  async forwardMessagesById({ messages }) {
+    if (messages.some(i => bad.includes(i))) throw Object.assign(Error('x'), { text: 'MESSAGE_ID_INVALID' })
+    sent.push(...messages)
+  },
+})
+test('mensagem recusada vira pendência e é tentada de novo', async () => {
+  const store = mem(), sent = [], bad = [2]
+  await copy(base(fake([1, 2, 3], sent, bad), store))
+  let [e] = entries(store)
+  assert.deepEqual([sent, e.count, e.last, e.pend], [[1, 3], 2, 3, [[2]]])
+  bad.length = 0
+  await copy(base(fake([1, 2, 3], sent, bad), store))
+  ;[e] = entries(store)
+  assert.deepEqual([sent, e.count, e.pend], [[1, 3, 2], 3, []])
+})
+test('cancelar não envia; PEER_FLOOD pausa a conta por 24h', async () => {
+  const store = mem(), sent = []
+  await copy(base(fake([1], sent), store, { confirm: async () => false }))
+  assert.equal(sent.length, 0)
+  const tg = { ...fake([1], sent), async forwardMessagesById() { throw Object.assign(Error('f'), { text: 'PEER_FLOOD' }) } }
+  await assert.rejects(copy(base(tg, store)))
+  await assert.rejects(copy(base(fake([1], sent), store)), /pausadas/)
+})
+test('os três tipos de exclusão atingem só o alvo', () => {
+  const store = mem(), r = { last: 5, count: 5, pend: [] }
+  merge(store, JSON.stringify({ tgcopy: 1, hist: { '1>2>anon': r, '1>2>fwd': r, '2>3>anon': r, '4>5>anon': r } }))
+  const all = entries(store)
+  assert.equal(matching(all, { chat: 2 }).length, 3)
+  assert.equal(matching(all, { from: 1, to: 2 }).length, 2)
+  assert.equal(matching(all, { from: 1, to: 2, method: 'fwd' }).length, 1)
+  remove(store, matching(all, { chat: 2 }).map(e => e.key))
+  assert.deepEqual(entries(store).map(e => e.key), ['4>5>anon'])
+})
+test('importar não recua o histórico nem aceita lixo', () => {
+  const store = mem()
+  const file = last => JSON.stringify({ tgcopy: 1, hist: { '1>2>anon': { last, count: last, pend: [] } } })
+  merge(store, file(9)); merge(store, file(3))
+  assert.equal(entries(store)[0].last, 9)
+  assert.throws(() => merge(store, '{"a":1}'))
+  assert.throws(() => merge(store, 'x'))
+  const other = mem(); merge(other, dump(store)); assert.deepEqual(entries(other), entries(store))
+})
+test('ponto de retomada da versão anterior é aproveitado', async () => {
+  const store = mem(), sent = []
+  store.setItem(await legacyKey(1, 2), 2)
+  await adoptLegacy(store, 1, 2)
+  await copy(base(fake([1, 2, 3], sent), store))
+  assert.deepEqual(sent, [3])
+  assert.equal(store.getItem(await legacyKey(1, 2)), null)
+})
+
+const doc = (id, d) => ({ id, raw: { _: 'message', media: { document: { id: d } } } })
+const docs = (list, sent, bad = []) => ({
+  async *iterHistory() { yield* [...list].reverse() },
+  async forwardMessagesById({ messages }) { if (messages.some(i => bad.includes(i))) throw Error('MEDIA_EMPTY'); sent.push(...messages) },
+})
+test('mídia repetida é ignorada por destino, entre origens, e apagar o registro a libera', async () => {
+  const store = mem(), sent = []
+  await copy(base(docs([doc(1, '7'), doc(2, '7')], sent), store))
+  await copy(base(docs([doc(5, '7')], sent), store, { key: '3>2>anon' }))
+  assert.deepEqual(sent, [1])
+  remove(store, ['1>2>anon', '3>2>anon'])
+  await copy(base(docs([doc(5, '7')], sent), store, { key: '3>2>anon' }))
+  assert.deepEqual(sent, [1, 5])
+})
+test('se o primeiro exemplar é recusado, o repetido é enviado', async () => {
+  const store = mem(), sent = []
+  await copy(base(docs([doc(1, '7'), doc(2, '7')], sent, [1]), store))
+  assert.deepEqual(sent, [2])
+})
+test('histórico da Sessão 79 é convertido sem perder nada', async () => {
+  const store = mem(), sent = []
+  store.setItem('hist', '[{"ck":"cp:x","from":1,"to":2}]'); store.setItem('cp:x', 4); store.setItem('dd:2', '["7"]')
+  assert.deepEqual(entries(store).map(e => [e.key, e.last, e.media, e.old]), [['1>2>anon', 4, ['7'], true]])
+  assert.equal(store.getItem('dd:2'), null)
+  await copy(base(docs([doc(4, '8'), doc(5, '7'), doc(6, '9')], sent), store))
+  assert.deepEqual(sent, [6])
+})
+
+test('destinos do mesmo grupo não repetem mídia; fora do grupo, repetem', async () => {
+  const store = mem(), sent = []
+  addGroup(store, 'A'); setGroup(store, 2, 'A'); setGroup(store, 4, 'A')
+  await copy(base(docs([doc(1, '7')], sent), store))
+  await copy(base(docs([doc(5, '7')], sent), store, { key: '3>4>anon' }))
+  assert.deepEqual(sent, [1])
+  await copy(base(docs([doc(6, '7')], sent), store, { key: '3>8>anon' }))
+  await copy(base(docs([doc(9, '7')], sent), store, { key: '1>4>fwd', method: 'fwd' }))
+  assert.deepEqual(sent, [1, 6, 9])
+})
+test('um destino fica em um grupo só e os grupos vão no arquivo', () => {
+  const store = mem()
+  addGroup(store, 'A'); addGroup(store, 'B'); setGroup(store, 2, 'A'); setGroup(store, 2, 'B')
+  assert.deepEqual(groups(store), [{ name: 'A', ids: [] }, { name: 'B', ids: [2] }])
+  assert.throws(() => addGroup(store, 'a'))
+  const other = mem(); merge(other, dump(store))
+  assert.deepEqual(groups(other), groups(store))
+})
+
+test('pausa proporcional às mensagens, também entre cópias', async () => {
+  const store = mem(); let waited = 0
+  const sleep = async ms => { waited += ms }, now = () => 1000
+  await copy(base(docs([doc(1, '1'), doc(2, '2')], []), store, { sleep, now }))
+  assert.equal(waited, 0)
+  await copy(base(docs([doc(3, '3')], []), store, { sleep, now }))
+  assert.ok(waited >= 3000 && waited <= 6000)
+})
+test('3 pausas seguidas suspendem o destino', async () => {
+  const store = mem()
+  const tg = { ...docs([doc(1, '1')], []), async forwardMessagesById() { throw Object.assign(Error('FLOOD'), { seconds: 1 }) } }
+  await assert.rejects(copy(base(tg, store)), /4h/)
+  await assert.rejects(copy(base(tg, store)), /neste destino/)
+})
+
+const raw = [
+  { id: 1, _: 'message', message: 'oi', media: { _: 'messageMediaPhoto', photo: { id: 7, accessHash: 1 } } },
+  { id: 2, _: 'message', message: '', media: { _: 'messageMediaDocument', document: { id: 8, accessHash: 1 } } },
+  { id: 3, _: 'message', message: '', media: { _: 'messageMediaPoll' } },
+]
+const builder = calls => ({
+  async *iterHistory() { for (const r of [...raw].reverse()) yield { id: r.id, raw: r } },
+  async getMessages(_, ids) { return ids.map(i => ({ raw: raw[i - 1] })) },
+  async call(q) { calls.push(q._ + (q.media?.spoiler ? '+borrado' : '') + (q.noWebpage ? '+semprevia' : '')) },
+  async forwardMessagesById({ messages }) { calls.push('fwd ' + messages) },
+})
+for (const [method, expected, count] of [
+  ['spoiler', ['messages.sendMedia+borrado', 'messages.sendMedia+borrado', 'fwd 3'], 3],
+  ['plain', ['messages.sendMessage+semprevia', 'fwd 3'], 2],
+]) test('método ' + method, async () => {
+  const store = mem(), calls = []
+  await copy(base(builder(calls), store, { key: '1>2>' + method, method, randomId: () => 1 }))
+  const [e] = entries(store)
+  assert.deepEqual([calls, e.count, e.last], [expected, count, 3])
+})
+
+test('opções impossíveis se ajustam e as chaves antigas continuam valendo', () => {
+  assert.equal(keyOf(DEFAULTS), 'anon')
+  assert.equal(keyOf(fit({ ...DEFAULTS, author: true }, 'author')), 'fwd')
+  assert.equal(keyOf(fit({ ...DEFAULTS, author: true, caption: false }, 'caption')), 'nocap')
+  assert.equal(keyOf(fit({ ...DEFAULTS, media: false, spoiler: true }, 'spoiler')), 'spoiler')
+  for (const k of ['anon', 'nocap', 'fwd', 'spoiler', 'text', 'plain']) assert.equal(keyOf(METHODS[k].flags), k)
 })

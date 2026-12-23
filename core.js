@@ -1,0 +1,334 @@
+// Lógica sem tela: cofre, histórico e cópia. Testada em test.mjs.
+const te = new TextEncoder()
+const b64 = u => btoa(String.fromCharCode(...new Uint8Array(u)))
+const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0))
+async function key(pass, salt) {
+  const k = await crypto.subtle.importKey('raw', te.encode(pass), 'PBKDF2', false, ['deriveKey'])
+  return crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 600000 }, k, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'])
+}
+export async function seal(pass, obj) {
+  const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12))
+  const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await key(pass, salt), te.encode(JSON.stringify(obj)))
+  return [salt, iv, data].map(b64).join('.')
+}
+export async function unseal(pass, text) {
+  const [salt, iv, data] = text.split('.').map(unb64)
+  const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, await key(pass, salt), data).catch(() => { throw Error('Senha incorreta') })
+  return JSON.parse(new TextDecoder().decode(plain))
+}
+
+// opções como no menu de encaminhar do Telegram. As chaves são as gravadas no histórico.
+export const DEFAULTS = { author: false, caption: true, preview: true, spoiler: false, media: true }
+export function keyOf(f) {
+  if (!f.media) return f.preview ? 'text' : 'plain'
+  const np = f.preview ? '' : '-np'
+  if (f.spoiler) return 'spoiler' + (f.caption ? '' : '-nc') + np
+  if (f.author) return 'fwd'
+  return (f.caption ? 'anon' : 'nocap') + np
+}
+// desfaz combinações impossíveis; a opção recém-tocada (changed) prevalece
+export function fit(flags, changed) {
+  const f = { ...flags }
+  if (changed === 'author' && f.author) return { ...DEFAULTS, author: true }
+  if (changed === 'spoiler' && f.spoiler) f.media = true
+  if (changed === 'caption' && !f.caption) f.media = true
+  if (!f.media) { f.spoiler = false; f.caption = true }
+  if (!f.media || f.spoiler || !f.preview || !f.caption) f.author = false
+  return f
+}
+const bools = [false, true]
+export const METHODS = {}
+for (const author of bools) for (const caption of bools) for (const preview of bools) for (const spoiler of bools) for (const media of bools) {
+  const f = fit({ author, caption, preview, spoiler, media }), k = keyOf(f)
+  const rebuild = !f.media || f.spoiler || !f.preview
+  METHODS[k] = {
+    flags: f, rebuild, textOnly: !f.media, noWebpage: !f.preview, spoiler: f.spoiler, noCaption: !f.caption,
+    params: f.author ? {} : f.caption ? { noAuthor: true } : { noAuthor: true, noCaption: true },
+    label: [f.author ? 'Com remetente' : 'Sem remetente', !f.caption && 'sem legenda', f.spoiler && 'com spoiler', !f.preview && 'sem prévia', !f.media && 'só texto'].filter(Boolean).join(', '),
+  }
+}
+
+// ---- histórico: { "origem>destino>método": { last, count, pend: [[ids]], old? } }
+const HIST = 'hist'
+export const hkey = (from, to, method) => `${from}>${to}>${method}`
+export function load(store) {
+  const h = JSON.parse(store.getItem(HIST) || '{}')
+  return Array.isArray(h) ? upgrade(store, h) : h
+}
+// formato da Sessão 79: lista de pares, ponto de retomada em "cp:…" e mídias em "dd:destino"
+function upgrade(store, pairs) {
+  const h = {}
+  for (const { ck, from, to } of pairs) {
+    const last = Number(store.getItem(ck) || 0), media = JSON.parse(store.getItem('dd:' + to) || '[]')
+    if (last || media.length) h[hkey(from, to, 'anon')] = { last, count: 0, pend: [], media, old: true }
+  }
+  save(store, h) // grava o novo antes de remover o antigo
+  for (const { ck, to } of pairs) { store.removeItem(ck); store.removeItem('dd:' + to) }
+  return h
+}
+const save = (store, h) => store.setItem(HIST, JSON.stringify(h))
+export function entries(store) {
+  return Object.entries(load(store)).map(([k, v]) => {
+    const [from, to, method] = k.split('>')
+    return { key: k, from: Number(from), to: Number(to), method, ...v }
+  })
+}
+export const matching = (list, { chat, from, to, method }) => list.filter(e =>
+  chat !== undefined ? e.from === chat || e.to === chat
+    : e.from === from && e.to === to && (method === undefined || e.method === method))
+export function remove(store, keys) {
+  const h = load(store)
+  for (const k of keys) delete h[k]
+  save(store, h)
+}
+const isInt = n => Number.isSafeInteger(n) && n >= 0
+// ---- grupos: [{ name, ids: [destinos] }]; um destino fica em no máximo um grupo
+export const groups = store => JSON.parse(store.getItem('groups') || '[]')
+const saveGroups = (store, g) => store.setItem('groups', JSON.stringify(g))
+export const groupOf = (store, id) => groups(store).find(g => g.ids.includes(id))
+export function addGroup(store, name) {
+  const g = groups(store), clean = name.trim()
+  if (!clean) throw Error('Dê um nome ao grupo')
+  if (g.some(x => x.name.toLocaleLowerCase() === clean.toLocaleLowerCase())) throw Error('Já existe um grupo com esse nome')
+  saveGroups(store, [...g, { name: clean, ids: [] }])
+}
+export const removeGroup = (store, name) => saveGroups(store, groups(store).filter(g => g.name !== name))
+// põe o chat no grupo (tirando de outro); com name vazio, só tira
+export function setGroup(store, id, name) {
+  const g = groups(store)
+  for (const x of g) x.ids = x.ids.filter(i => i !== id)
+  if (name) g.find(x => x.name === name).ids.push(id)
+  saveGroups(store, g)
+}
+
+// junta um arquivo de outro aparelho: vale sempre o registro que foi mais longe
+export function merge(store, text) {
+  let data
+  try { data = JSON.parse(text) } catch { throw Error('Arquivo inválido') }
+  const h = load(store), incoming = data?.tgcopy === 1 ? Object.entries(data.hist ?? {}) : null
+  if (!incoming) throw Error('Este arquivo não é um histórico do TG Copy')
+  for (const [k, v] of incoming) {
+    const ok = /^-?\d+>-?\d+>[a-z-]+$/.test(k) && Object.hasOwn(METHODS, k.split('>')[2]) && isInt(v?.last) && isInt(v.count) && Array.isArray(v.pend) && v.pend.every(u => Array.isArray(u) && u.every(isInt))
+      && (v.media === undefined || Array.isArray(v.media) && v.media.every(x => /^-?\d+$/.test(x)))
+    if (!ok) throw Error('Arquivo inválido')
+    const media = [...new Set([...h[k]?.media ?? [], ...v.media ?? []])]
+    if (!h[k] || v.last > h[k].last) h[k] = v
+    if (media.length) h[k] = { ...h[k], media }
+  }
+  const extra = data.groups ?? []
+  if (!Array.isArray(extra) || !extra.every(g => typeof g?.name === 'string' && g.name.trim() && Array.isArray(g.ids) && g.ids.every(Number.isSafeInteger))) throw Error('Arquivo inválido')
+  save(store, h)
+  // o que já está agrupado neste aparelho prevalece
+  for (const { name, ids } of extra) {
+    let g = groups(store).find(x => x.name.toLocaleLowerCase() === name.trim().toLocaleLowerCase())
+    if (!g) { addGroup(store, name); g = groups(store).at(-1) }
+    for (const id of ids) if (!groupOf(store, id)) setGroup(store, id, g.name)
+  }
+  return incoming.length
+}
+export const dump = store => JSON.stringify({ tgcopy: 1, hist: load(store), groups: groups(store) })
+
+// pontos de retomada da versão anterior (só o último ID, sem contagem)
+export const legacyKey = async (from, to) => 'cp:' + b64(await crypto.subtle.digest('SHA-256', te.encode(from + ':' + to)))
+export async function adoptLegacy(store, from, to) {
+  const old = await legacyKey(from, to), last = Number(store.getItem(old) || 0)
+  if (!last) return
+  const h = load(store), k = hkey(from, to, 'anon')
+  if (!h[k]) { h[k] = { last, count: 0, pend: [], old: true }; save(store, h) }
+  store.removeItem(old)
+}
+
+// unidade = mensagem solta ou álbum inteiro
+export function units(msgs) {
+  const out = []
+  msgs.forEach((m, i) => { m.g && msgs[i - 1]?.g === m.g ? out.at(-1).push(m.id) : out.push([m.id]) })
+  return out
+}
+export function pack(list, size = 100) {
+  const out = []
+  let cur = [], n = 0
+  for (const u of list) {
+    if (cur.length && n + u.length > size) { out.push(cur); cur = []; n = 0 }
+    cur.push(u)
+    n += u.length
+  }
+  if (cur.length) out.push(cur)
+  return out
+}
+export const batches = (msgs, size) => pack(units(msgs), size).map(b => b.flat())
+
+// identifica a foto ou o arquivo, para não repetir no mesmo destino
+const mediaKey = raw => { const x = raw.media?.document ?? raw.media?.photo; return x?.id ? String(x.id) : null }
+
+// envio remontado: a mensagem vai como nova, lida de novo agora (a referência da mídia expira)
+async function rebuild({ tg, from, to, ids, how, randomId }) {
+  const msgs = (await tg.getMessages(from, ids)).filter(Boolean).map(m => m.raw)
+  const entities = r => (r.entities ?? []).filter(e => e._ !== 'messageEntityMentionName')
+  const file = r => {
+    const kind = r.media?._ === 'messageMediaPhoto' ? 'photo' : r.media?._ === 'messageMediaDocument' ? 'document' : null
+    const x = kind && r.media[kind]
+    if (!x?.accessHash) return null
+    const id = { _: kind === 'photo' ? 'inputPhoto' : 'inputDocument', id: x.id, accessHash: x.accessHash, fileReference: x.fileReference }
+    return { _: kind === 'photo' ? 'inputMediaPhoto' : 'inputMediaDocument', id, spoiler: how.spoiler }
+  }
+  const caption = r => how.noCaption ? '' : r.message ?? ''
+  // enquete, contato, localização etc. seguem como o objeto original, como no terminal
+  const rich = r => r.media && !['messageMediaPhoto', 'messageMediaDocument', 'messageMediaWebPage', 'messageMediaEmpty'].includes(r.media._)
+  const forward = list => () => tg.forwardMessagesById({ fromChatId: from, toChatId: to, messages: list, noAuthor: true })
+  const call = req => () => tg.call(req)
+  const sent = [], steps = []
+  const text = r => {
+    if (!r.message) return
+    sent.push(r.id)
+    steps.push(call({ _: 'messages.sendMessage', peer: to, message: r.message, entities: entities(r), noWebpage: how.noWebpage, randomId: randomId() }))
+  }
+  const album = !how.textOnly && msgs.length > 1 && msgs.every(file)
+  if (album) {
+    sent.push(...msgs.map(r => r.id))
+    steps.push(call({ _: 'messages.sendMultiMedia', peer: to, multiMedia: msgs.map(r => ({ _: 'inputSingleMedia', media: file(r), message: caption(r), entities: how.noCaption ? [] : entities(r), randomId: randomId() })) }))
+  } else for (const r of msgs) {
+    if (rich(r)) { sent.push(r.id); steps.push(forward([r.id])) }
+    else if (!how.textOnly && file(r)) {
+      sent.push(r.id)
+      steps.push(call({ _: 'messages.sendMedia', peer: to, media: file(r), message: caption(r), entities: how.noCaption ? [] : entities(r), randomId: randomId() }))
+    } else text(r)
+  }
+  return { sent, steps }
+}
+
+// erros que atingem só uma mensagem: ela vira pendência e o resto continua
+const ITEM_ERROR = /MESSAGE_ID_INVALID|MSG_ID_INVALID|MEDIA_EMPTY|MEDIA_INVALID|MEDIA_FILE_INVALID|GROUPED_MEDIA_INVALID|QUIZ_ANSWER_MISSING|BROADCAST_PUBLIC_VOTERS_FORBIDDEN|CHAT_SEND_\w+_FORBIDDEN|PAYMENT_UNSUPPORTED|MEDIA_CAPTION_TOO_LONG|MESSAGE_TOO_LONG/
+const DAY = 86400000
+// ritmo do programa do terminal: 1,5 a 3 s por mensagem enviada, inclusive em lote
+export const PACE = [1500, 3000]
+const PLAIN = {
+  CHAT_WRITE_FORBIDDEN: 'Você não pode escrever no destino',
+  CHANNEL_PRIVATE: 'Você não tem mais acesso a um dos chats',
+  USER_BANNED_IN_CHANNEL: 'Sua conta foi banida nesse chat',
+  CHAT_ADMIN_REQUIRED: 'É preciso ser administrador do destino',
+  USER_IS_BLOCKED: 'O destinatário bloqueou você',
+  CHAT_FORWARDS_RESTRICTED: 'A origem não permite encaminhar o conteúdo',
+  PEER_FLOOD: 'O Telegram limitou sua conta por excesso de envios',
+}
+
+export async function copy({ tg, from, to, method = 'anon', key, store, startAfter = 0, randomId, stop, sleep, confirm = async () => true, log = () => {}, progress = () => {}, now = Date.now }) {
+  const blocked = Number(store.getItem('quarantine') || 0) - now()
+  if (blocked > 0) throw Error(`O Telegram limitou sua conta. Cópias pausadas por mais ${Math.ceil(blocked / 3600000)}h`)
+  const dest = key.split('>')[1], cool = Number(store.getItem('cool:' + dest) || 0) - now()
+  if (cool > 0) throw Error(`Muitas pausas seguidas neste destino. Volte em ${Math.ceil(cool / 60000)} min`)
+  const rec = load(store)[key] ?? { last: 0, count: 0, pend: [] }
+  const after = Math.max(rec.last, startAfter), msgs = [], media = new Map()
+  const fail = step => e => { const why = e.text || e.message; throw Error(`${step}: ${PLAIN[why] ?? why}`) }
+  let status = 'Aguardando'
+  const clock = ms => `${Math.floor(ms / 60000)}:${String(Math.ceil(ms / 1000) % 60).padStart(2, '0')}`
+  // pausas longas mostram contagem regressiva, para não parecer travado
+  const pause = async ms => {
+    for (const long = ms > 5000; ms > 0 && !stop(); ms -= 1000) {
+      if (long) log(`${status} · próximo envio em ${clock(Math.floor(ms / 1000) * 1000)}`)
+      await sleep(Math.min(ms, 1000))
+    }
+  }
+  try {
+    let read = 0
+    for await (const m of tg.iterHistory(from, { minId: after, limit: Infinity })) {
+      if (stop()) return log('Parado. Nada foi enviado.')
+      if (m.id > after && m.raw._ !== 'messageService') msgs.push({ id: m.id, g: m.raw.groupedId ? String(m.raw.groupedId) : null })
+      if (!METHODS[method].textOnly && mediaKey(m.raw)) media.set(m.id, mediaKey(m.raw))
+      // mesma folga de leitura do terminal (0,3 a 0,6 s a cada 100)
+      if (++read % 100 === 0) { log(`Lendo a origem: ${msgs.length} novas`); await pause(450) }
+    }
+  } catch (e) { fail('Ao ler a origem')(e) }
+  msgs.sort((a, b) => a.id - b.id)
+  const retry = rec.pend.map(u => [u]) // pendências vão uma unidade por vez
+  const how = METHODS[method]
+  // remontado vai uma mensagem (ou álbum) por vez
+  const queue = [...retry, ...pack(units(msgs), how.rebuild ? 1 : 100)]
+  const total = queue.flat(2).length
+  if (!total) { log('Nada novo para copiar.'); return true }
+  if (!await confirm({ fresh: msgs.length, pending: rec.pend.flat().length })) return log('Cancelado. Nada foi enviado.')
+
+  // mídias que este destino (ou o grupo dele) já recebeu com o mesmo resultado visual, de qualquer origem
+  const mates = groupOf(store, Number(dest))?.ids ?? [Number(dest)]
+  const known = new Set(Object.entries(load(store)).filter(([k]) => { const [, t, how] = k.split('>'); return how === method && mates.includes(Number(t)) }).flatMap(([, v]) => v.media ?? []))
+  const repeated = ids => {
+    const seen = new Set()
+    return ids.filter(id => { const k = media.get(id); if (!k) return false; const dup = known.has(k) || seen.has(k); seen.add(k); return dup })
+  }
+
+  // relê antes de gravar, para não desfazer mudanças feitas fora desta cópia
+  const commit = (unitList, sent, skip = []) => {
+    const h = load(store), r = h[key] ?? { last: 0, count: 0, pend: [] }
+    const ids = new Set(unitList.flat())
+    r.pend = r.pend.filter(u => !u.some(id => ids.has(id)))
+    if (sent) {
+      r.count += ids.size - skip.length
+      const keys = [...ids].filter(id => !skip.includes(id) && media.has(id)).map(id => media.get(id))
+      for (const k of keys) known.add(k)
+      if (keys.length) r.media = [...new Set([...r.media ?? [], ...keys])]
+    } else r.pend.push(...unitList)
+    r.last = Math.max(r.last, ...ids)
+    h[key] = r
+    save(store, h)
+  }
+  const floods = []
+  // devolve os IDs que de fato saíram, ou null se foi parado
+  const send = async ids => {
+    // vale também entre uma cópia e a seguinte
+    await pause(Number(store.getItem('next') || 0) - now())
+    if (stop()) return null
+    const { sent, steps } = how.rebuild ? await rebuild({ tg, from, to, ids, how, randomId })
+      : { sent: ids, steps: [() => tg.forwardMessagesById({ fromChatId: from, toChatId: to, messages: ids, ...how.params })] }
+    let tries = 0
+    for (let n = 0; n < steps.length;) {
+      // um envio já começado vai até o fim, para não sair pela metade
+      if (stop() && !n) return null
+      try {
+        await steps[n]()
+        n++
+      } catch (e) {
+        const why = e.text || e.message
+        // o Telegram já recebeu este mesmo pedido: não é erro
+        if (why === 'RANDOM_ID_DUPLICATE') { n++; continue }
+        // falha passageira do servidor: tenta de novo, cada vez mais devagar
+        if ((e.code === 500 || e.code === -503) && ++tries < 5) { await pause(3000 * 2 ** tries); continue }
+        const severe = /PEER_FLOOD/.test(why) || e.seconds > 3600
+        if (severe) store.setItem('quarantine', now() + DAY)
+        if (severe || !e.seconds) throw e
+        if (!/SLOWMODE/.test(why) && floods.push(now()) && floods.filter(t => now() - t < 900000).length >= 3) {
+          store.setItem('cool:' + dest, now() + 4 * 3600000)
+          throw Error('3 pausas em 15 minutos: destino suspenso por 4h')
+        }
+        log(`O Telegram pediu uma pausa de ${e.seconds}s…`)
+        status = 'O Telegram pediu uma pausa'
+        const wait = (e.seconds + 2 + Math.random() * 3) * 1000
+        await (n ? sleep(wait) : pause(wait))
+      }
+    }
+    store.setItem('next', now() + sent.length * (PACE[0] + Math.random() * (PACE[1] - PACE[0])))
+    return sent
+  }
+  let done = 0, refused = 0, dups = 0
+  while (queue.length) {
+    const batch = queue.shift()
+    // decidido na hora do envio: se o primeiro exemplar for recusado, o repetido ainda tem a sua vez
+    const repeats = repeated(batch.flat()), ids = batch.flat().filter(id => !repeats.includes(id))
+    try {
+      const sent = ids.length ? await send(ids) : []
+      if (!sent) return log(`Parado. Enviadas agora: ${done}.`)
+      // repetidas e as sem nada a enviar contam como vistas, não como enviadas
+      commit(batch, true, batch.flat().filter(id => !sent.includes(id)))
+      done += sent.length
+      dups += repeats.length
+    } catch (e) {
+      if (!ITEM_ERROR.test(e.text || e.message)) fail('Ao enviar ao destino')(e)
+      if (batch.length > 1) { queue.unshift(...batch.map(u => [u])); await pause(3000); continue }
+      commit(batch, false)
+      refused += batch.flat().length
+    }
+    status = `Copiadas ${done} de ${total}`
+    log(status)
+    progress(total - queue.flat(2).length, total)
+  }
+  log(`Concluído. Enviadas: ${done}.` + (dups ? ` Repetidas ignoradas: ${dups}.` : '') + (refused ? ` Recusadas pelo Telegram: ${refused} (serão tentadas de novo na próxima cópia).` : ''))
+  return true
+}
