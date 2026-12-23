@@ -1,0 +1,19 @@
+name: pages
+on: { push: { branches: [main] }, workflow_dispatch: {} }
+permissions: { contents: read, pages: write, id-token: write }
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: github-pages
+    steps:
+      - uses: actions/checkout@v4
+      - run: node --test
+      - run: |
+          npm install --ignore-scripts --no-save @mtcute/web@0.31.0 esbuild@0.25.0
+          mkdir -p site/js && cp index.html site/
+          npx esbuild app.js --bundle --format=esm --minify --outfile=site/js/app.js
+          find node_modules/@mtcute/wasm -name '*.wasm' -exec cp {} site/ \; -exec cp {} site/js/ \;
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: site }
+      - uses: actions/deploy-pages@v4
