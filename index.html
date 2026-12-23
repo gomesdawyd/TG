@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; connect-src 'self' wss://*.web.telegram.org; base-uri 'none'; form-action 'none'">
+<title>TG Copy</title>
+<style>:root{color-scheme:light dark}body{font:16px system-ui;max-width:30rem;margin:auto;padding:1rem}input,select,button{font:inherit;width:100%;box-sizing:border-box;padding:.6rem;margin:.3rem 0}</style>
+<h1>TG Copy</h1>
+<div id="login"><input id="pass" type="password" placeholder="Senha do cofre (12+)"><button id="open">Abrir</button></div>
+<form id="ask" hidden><label id="q" for="ans"></label><input id="ans" autocomplete="off"><button>OK</button></form>
+<div id="main" hidden><label>Origem<select id="from"></select></label><label>Destino<select id="to"></select></label><button id="go">Copiar</button><button id="stop">Parar</button></div>
+<button id="wipe">Sair e apagar deste aparelho</button>
+<p id="log" role="status"></p>
+<script type="module" src="js/app.js"></script>
