@@ -62,7 +62,7 @@ if (globalThis.document) {
   const $ = id => document.getElementById(id), log = t => { $('log').textContent = t }
   let tg, busy, stopped
   const peers = new Map()
-  document.querySelector('h1').textContent = 'TG Copy 2'
+  document.querySelector('h1').textContent = 'TG Copy 3'
   const run = async f => {
     if (busy) return
     busy = true
@@ -75,6 +75,8 @@ if (globalThis.document) {
   $('open').onclick = () => run(async () => {
     const pass = $('pass').value, saved = localStorage.getItem('vault')
     if (pass.length < 12) throw Error('Use uma senha com 12 ou mais caracteres')
+    // um erro de digitação na criação trancaria o cofre para sempre
+    if (!saved && await ask('Repita a senha do cofre', 'password') !== pass) throw Error('As senhas não conferem')
     const v = saved ? await unseal(pass, saved) : { apiId: Number(await ask('API ID')), apiHash: (await ask('API Hash', 'password')).trim() }
     const { TelegramClient } = await import('@mtcute/web'), { MemoryStorage } = await import('@mtcute/core')
     tg = new TelegramClient({ apiId: v.apiId, apiHash: v.apiHash, storage: new MemoryStorage() })
