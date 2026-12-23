@@ -30,11 +30,13 @@ export function batches(msgs, size = 100) {
 }
 export async function copy({ tg, from, to, store, ck, stop, sleep, log = () => {} }) {
   const last = Number(store.getItem(ck) || 0), msgs = []
-  for await (const m of tg.iterHistory(from, { minId: last, limit: Infinity })) {
+  const fail = step => e => { throw Error(`${step}: ${e.message}`) }
+  try { for await (const m of tg.iterHistory(from, { minId: last, limit: Infinity })) {
     if (stop()) return log('Parado')
     if (m.id > last && m.raw._ !== 'messageService') msgs.push({ id: m.id, g: m.raw.groupedId ? String(m.raw.groupedId) : null })
     log(`Lendo histórico: ${msgs.length}`)
   }
+  } catch (e) { fail('Ao ler a origem')(e) }
   msgs.reverse()
   let done = 0
   for (const ids of batches(msgs)) {
@@ -44,7 +46,7 @@ export async function copy({ tg, from, to, store, ck, stop, sleep, log = () => {
         await tg.forwardMessagesById({ fromChatId: from, toChatId: to, messages: ids, noAuthor: true })
         break
       } catch (e) {
-        if (!e.seconds) throw e
+        if (!e.seconds) fail('Ao enviar ao destino')(e)
         log(`Telegram pediu espera de ${e.seconds}s`)
         await sleep((e.seconds + 1) * 1000)
       }
@@ -59,6 +61,8 @@ export async function copy({ tg, from, to, store, ck, stop, sleep, log = () => {
 if (globalThis.document) {
   const $ = id => document.getElementById(id), log = t => { $('log').textContent = t }
   let tg, busy, stopped
+  const peers = new Map()
+  document.querySelector('h1').textContent = 'TG Copy 2'
   const run = async f => {
     if (busy) return
     busy = true
@@ -78,8 +82,12 @@ if (globalThis.document) {
     v.session = await tg.exportSession()
     localStorage.setItem('vault', await seal(pass, v))
     $('pass').value = ''
+    for (const s of ['from', 'to']) $(s).length = 0
     for await (const d of tg.iterDialogs()) {
       const p = d.peer ?? d.chat
+      if (p.raw?.deactivated) continue
+      // guarda o endereço completo agora: o cache pode trocá-lo por uma cópia "min", recusada pelo Telegram
+      peers.set(p.id, p.inputPeer)
       for (const s of ['from', 'to']) $(s).add(new Option(p.displayName, p.id))
     }
     $('login').hidden = true; $('main').hidden = false; log('Conectado')
@@ -93,7 +101,7 @@ if (globalThis.document) {
       if (!free) throw Error('Já há uma cópia em outra aba')
       const awake = await navigator.wakeLock?.request('screen').catch(() => null)
       try {
-        await copy({ tg, from, to, ck, store: localStorage, stop: () => stopped, sleep: ms => new Promise(r => setTimeout(r, ms)), log })
+        await copy({ tg, from: peers.get(from), to: peers.get(to), ck, store: localStorage, stop: () => stopped, sleep: ms => new Promise(r => setTimeout(r, ms)), log })
       } finally { await awake?.release() }
     })
   })
