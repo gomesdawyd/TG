@@ -164,6 +164,9 @@ export const batches = (msgs, size) => pack(units(msgs), size).map(b => b.flat()
 // identifica a foto ou o arquivo, para não repetir no mesmo destino
 const mediaKey = raw => { const x = raw.media?.document ?? raw.media?.photo; return x?.id ? String(x.id) : null }
 
+// só é "sem resposta" quando o Telegram mandou o resultado completo e nele não há voto nem gabarito
+const unanswered = ({ media: x }) => !!(x?._ === 'messageMediaPoll' && x.poll?.quiz && !x.poll.creator && x.results && !x.results.min && !x.results.results?.some(r => r.chosen || r.correct))
+
 // envio remontado: a mensagem vai como nova, lida de novo agora (a referência da mídia expira)
 async function rebuild({ tg, from, to, ids, how, randomId }) {
   const msgs = (await tg.getMessages(from, ids)).filter(Boolean).map(m => m.raw)
@@ -217,12 +220,17 @@ export const PACE_FAST = [750, 1500]
 const LADDER = [PACE, [1375, 2750], [1250, 2500], [1125, 2250], [1000, 2000], [850, 1700], PACE_FAST]
 const CALM_MS = 30 * 60000, CAP_MS = 7 * DAY
 const need = lvl => lvl < 4 ? 100 : 500
+// Sessão 95: o intervalo passou a contar do INÍCIO do envio, o que aumenta o ritmo real.
+// Degrau guardado pela contagem antiga (sem r: 2) recomeça no máximo no 3 e sobe de novo.
 export const speedOf = store => {
   try {
     const s = JSON.parse(store.getItem('speed'))
-    if (s && Number.isFinite(s.lvl)) return { lvl: Math.min(LADDER.length - 1, Math.max(0, s.lvl)), ok: s.ok || 0, calm: s.calm || 0, cap: s.cap ?? LADDER.length - 1, capUntil: s.capUntil || 0 }
+    if (s && Number.isFinite(s.lvl)) {
+      const same = s.r === 2
+      return { lvl: Math.min(same ? LADDER.length - 1 : 3, Math.max(0, s.lvl)), ok: same && s.ok || 0, calm: s.calm || 0, cap: s.cap ?? LADDER.length - 1, capUntil: s.capUntil || 0, r: 2 }
+    }
   } catch {}
-  return { lvl: 0, ok: 0, calm: 0, cap: LADDER.length - 1, capUntil: 0 }
+  return { lvl: 0, ok: 0, calm: 0, cap: LADDER.length - 1, capUntil: 0, r: 2 }
 }
 export const paceNow = store => LADDER[speedOf(store).lvl]
 export const speedUp = (store, n, now = Date.now) => {
@@ -236,7 +244,7 @@ export const speedUp = (store, n, now = Date.now) => {
 }
 // Sessão 90: registro de ritmo para ajuste futuro, BAIXADO pela pessoa. Só números e códigos
 // de erro do Telegram: nunca nomes, IDs de chat, telefone, textos de mensagem ou chaves.
-export const BUILD = 16
+export const BUILD = 17
 const LOG_MAX = 5000
 // Sessão 93: lista fechada. Campo ou valor fora dela não é gravado nem exportado.
 const NUM = 't v total lvl n ms gap lo hi s rec15 http enviadas repetidas recusadas pendentes lidas leitura dur tentativa texto foto arquivo enquete outro'.split(' ')
@@ -264,7 +272,7 @@ export const dumpLog = store => {
 export const speedReset = (store, now = Date.now) => {
   const s = speedOf(store), t = now(), old = t < s.capUntil ? s.cap : LADDER.length - 1
   const hit = s.lvl > 0
-  store.setItem('speed', JSON.stringify({ lvl: 0, ok: 0, calm: t + CALM_MS, cap: hit ? Math.min(old, s.lvl - 1) : old, capUntil: hit ? t + CAP_MS : s.capUntil }))
+  store.setItem('speed', JSON.stringify({ lvl: 0, ok: 0, calm: t + CALM_MS, cap: hit ? Math.min(old, s.lvl - 1) : old, capUntil: hit ? t + CAP_MS : s.capUntil, r: 2 }))
 }
 // Sessão 94: a mtcute espera sozinha as pausas curtas; aqui o app fica sabendo delas
 export function noteRpc(store, method, message, now = Date.now) {
@@ -333,13 +341,15 @@ export async function copy({ tg, from, to, method = 'anon', key, store, startAft
   }
 
   // pendências: relê para saber a mídia e para esquecer as apagadas na origem
-  const gone = new Set(), old = rec.pend.flat()
+  // quiz já recusado e ainda sem resposta na origem: não adianta pedir de novo ao Telegram
+  const gone = new Set(), locked = new Set(), old = rec.pend.flat()
   for (let i = 0; i < old.length; i += 100) {
     const ids = old.slice(i, i + 100), found = await tg.getMessages(from, ids)
     ids.forEach((id, n) => {
       const raw = found[n]?.raw
       if (!raw || raw._ === 'messageEmpty') gone.add(id)
       else if (!how.textOnly && mediaKey(raw)) media.set(id, mediaKey(raw))
+      else if (!how.textOnly && unanswered(raw)) locked.add(id)
     })
   }
 
@@ -407,12 +417,17 @@ export async function copy({ tg, from, to, method = 'anon', key, store, startAft
     speedUp(store, sent.length, now)
     const [lo, hi] = paceNow(store)
     logEvent(store, { e: 'envio', tipo: kinds.get(sent[0]), n: sent.length, ms: now() - t0, gap, lvl: speedOf(store).lvl, lo: Math.round(lo), hi: Math.round(hi), met: how.rebuild ? 'remontado' : 'encaminhar' }, now)
-    store.setItem('next', now() + sent.length * (lo + Math.random() * (hi - lo)))
+    // o intervalo conta do início do envio: o tempo da própria chamada não é esperado duas vezes.
+    // Se a chamada demorou (espera automática, rede ruim, app suspenso), conta do fim.
+    store.setItem('next', (now() - t0 < 3000 ? t0 : now()) + sent.length * (lo + Math.random() * (hi - lo)))
     return sent
   }
   let done = 0, refused = 0, dups = 0, quiz = 0
   while (queue.length) {
-    const batch = queue.shift()
+    const whole = queue.shift()
+    const held = whole.filter(u => u.some(id => locked.has(id))), batch = whole.filter(u => !held.includes(u))
+    // só depois do que foi enviado: gravar antes avançaria o ponto de retomada sobre o que ainda falta
+    const keep = () => { if (held.length) { commit(held, false); refused += held.flat().length; quiz += held.flat().length } }
     // decidido na hora do envio: se o primeiro exemplar for recusado, o repetido ainda tem a sua vez
     const repeats = repeated(batch.flat()), ids = batch.flat().filter(id => !repeats.includes(id) && !gone.has(id))
     try {
@@ -420,16 +435,18 @@ export async function copy({ tg, from, to, method = 'anon', key, store, startAft
       if (!sent) { logEvent(store, { e: 'parada', enviadas: done, dur: dur() }, now); return log(`Parado. Enviadas agora: ${done}.`) }
       // repetidas e as sem nada a enviar contam como vistas, não como enviadas
       commit(batch, true, batch.flat().filter(id => !sent.includes(id)))
+      keep()
       done += sent.length
       dups += repeats.length
     } catch (e) {
       if (!ITEM_ERROR.test(e.text || e.message)) fail('Ao enviar ao destino')(e)
-      if (batch.length > 1) { queue.unshift(...batch.map(u => [u])); await pause(3000); continue }
+      if (batch.length > 1) { queue.unshift(...whole.map(u => [u])); await pause(3000); continue }
       // Sessão 91: um pedido recusado também conta no ritmo, para não disparar em rajada
       const [lo, hi] = paceNow(store)
       store.setItem('next', now() + lo + Math.random() * (hi - lo))
       if (/QUIZ_ANSWER_MISSING/.test(e.text || e.message)) quiz += batch.flat().length
       commit(batch, false)
+      keep()
       refused += batch.flat().length
     }
     status = `Copiadas ${done} de ${total}`

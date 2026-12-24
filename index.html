@@ -37,8 +37,10 @@ dialog::backdrop{background:#0008}dialog p{overflow-wrap:anywhere}
 #menu button{border:0;border-radius:0;margin:0;text-align:left;min-height:2.3rem;padding:.3rem .5rem}
 #menu button::before{content:"✓";display:inline-block;width:1.6rem;visibility:hidden;color:var(--accent)}
 #menu [aria-checked=true]::before{visibility:visible}
+#rest{position:fixed;inset:0;z-index:9;width:100%;height:100%;margin:0;border:0;border-radius:0;background:#000;color:#777;display:flex;flex-direction:column;justify-content:center;gap:1rem;padding:2rem;text-align:center}
+#away{font-size:.9rem;margin:.4rem 0;border-left:4px solid var(--accent);padding-left:.5rem}
 </style>
-<h1>TG Copy 16</h1>
+<h1>TG Copy 17</h1>
 <form id="login"><label for="pass">Senha do cofre (12 ou mais caracteres)</label><input id="pass" type="password" autocomplete="current-password"><button class="primary">Abrir</button></form>
 <form id="ask" hidden><label id="q" for="ans"></label><p id="help"></p><input id="ans" autocomplete="off"><button class="primary">OK</button></form>
 <main id="app" hidden>
@@ -53,7 +55,9 @@ dialog::backdrop{background:#0008}dialog p{overflow-wrap:anywhere}
 <p id="info"></p>
 <button id="go" class="primary">Revisar e copiar</button>
 </fieldset>
+<button id="dim" type="button" hidden>Escurecer a tela (poupa bateria)</button>
 <button id="stop" class="danger" hidden>Parar cópia</button>
+<p id="away" hidden></p>
 </section>
 <section id="groups-tab" hidden>
 <p>Destinos no mesmo grupo não recebem a mesma foto ou arquivo duas vezes, se enviados do mesmo jeito. Textos podem se repetir.</p>
@@ -71,6 +75,7 @@ dialog::backdrop{background:#0008}dialog p{overflow-wrap:anywhere}
 <button id="lock">Bloquear</button>
 <button id="wipe" class="link">Sair deste aparelho</button>
 </main>
+<button id="rest" type="button" hidden><span id="reststatus"></span><span>Não bloqueie o celular nem troque de app. Toque para voltar.</span></button>
 <div id="status"><progress id="bar" aria-label="Andamento" hidden></progress><p id="log" role="status"></p></div>
 <dialog id="picker" aria-labelledby="ptitle"><h2 id="ptitle"></h2><input id="q2" type="search" placeholder="Buscar pelo nome" aria-label="Buscar chat"><div id="list"></div><button id="pclose">Fechar</button></dialog>
 <dialog id="sheet" aria-label="Opções de envio"><div id="bubble"></div><p id="asnew">Com estas opções, a mensagem é enviada como nova.</p><div id="menu"></div><button id="apply" class="primary">Concluir</button><button id="cancelhow">Cancelar</button></dialog>

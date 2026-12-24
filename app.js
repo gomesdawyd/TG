@@ -1,8 +1,8 @@
-import { noteRpc, logEvent, dumpLog, DEFAULTS, keyOf, fit, PACE, seal, unseal, copy, METHODS, hkey, entries, matching, remove, merge, dump, legacyKey, adoptLegacy, groups, groupOf, addGroup, removeGroup, setGroup } from './core.js'
+import { paceNow, noteRpc, logEvent, dumpLog, DEFAULTS, keyOf, fit, seal, unseal, copy, METHODS, hkey, entries, matching, remove, merge, dump, legacyKey, adoptLegacy, groups, groupOf, addGroup, removeGroup, setGroup } from './core.js'
 
 const $ = id => document.getElementById(id)
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n }
-const log = t => { $('log').textContent = t }
+const log = t => { $('log').textContent = t; $('reststatus').textContent = t }
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 let tg, busy, stopped
 const peers = new Map() // id -> { peer, name, read, write }
@@ -275,10 +275,21 @@ $('go').onclick = () => run(() => exclusive(async () => {
   const wake = async () => { if (!document.hidden) awake = await navigator.wakeLock?.request('screen').catch(() => null) }
   await wake()
   document.addEventListener('visibilitychange', wake)
-  const mark = ev => logEvent(localStorage, { e: ev.type === 'visibilitychange' ? (document.hidden ? 'oculto' : 'visivel') : ev.type })
+  let hiddenAt = 0
+  const mark = ev => {
+    logEvent(localStorage, { e: ev.type === 'visibilitychange' ? (document.hidden ? 'oculto' : 'visivel') : ev.type })
+    if (ev.type !== 'visibilitychange') return
+    if (document.hidden) { hiddenAt = Date.now(); return }
+    const min = Math.floor((Date.now() - hiddenAt) / 60000)
+    if (hiddenAt && min >= 1) {
+      $('away').textContent = `O app ficou ${plural(min, 'minuto', 'minutos')} fora da tela. Nesse tempo o celular costuma pausar a cópia: para ir mais rápido, deixe-o aberto e use “Escurecer a tela”.`
+      $('away').hidden = false
+    }
+  }
   const marks = [[document, 'visibilitychange'], [window, 'offline'], [window, 'online']]
   for (const [target, type] of marks) target.addEventListener(type, mark)
   $('bar').hidden = true
+  $('away').hidden = true
   try {
     const finished = await copy({
       tg, from: peers.get(from).peer, to: peers.get(to).peer, method, key: hkey(from, to, method),
@@ -288,9 +299,9 @@ $('go').onclick = () => run(() => exclusive(async () => {
         title: 'Enviar agora?',
         lines: [`De: ${name(from)}`, `Para: ${name(to)}`, `Como: ${METHODS[method].label}`,
           `${plural(fresh, 'mensagem nova', 'mensagens novas')}` + (pending ? ` e ${plural(pending, 'pendente', 'pendentes')}` : ''),
-          `Tempo estimado: cerca de ${plural(Math.ceil((fresh + pending) * (PACE[0] + PACE[1]) / 120000), 'minuto', 'minutos')}, com pausas de segurança. Deixe a tela ligada.`],
+          `Tempo estimado: cerca de ${plural(Math.ceil((fresh + pending) * (paceNow(localStorage)[0] + paceNow(localStorage)[1]) / 120000), 'minuto', 'minutos')}, com pausas de segurança. Deixe o app aberto na tela.`],
         yes: 'Enviar',
-      }) && (localStorage.setItem('job', JSON.stringify({ from, to, method })), true),
+      }) && (localStorage.setItem('job', JSON.stringify({ from, to, method })), log('Enviando…'), $('dim').hidden = false, true),
     })
     if (finished) localStorage.removeItem('job')
   } finally {
@@ -298,10 +309,14 @@ $('go').onclick = () => run(() => exclusive(async () => {
     for (const [target, type] of marks) target.removeEventListener(type, mark)
     await awake?.release()
     $('form').disabled = false; $('stop').hidden = true
+    $('dim').hidden = true; $('rest').hidden = true
     render()
   }
 }))
 $('stop').onclick = () => { stopped = true; log('Parando…') }
+// tela preta: poupa bateria sem deixar o celular bloquear (a trava de tela continua ativa)
+$('dim').onclick = () => { $('rest').hidden = false; $('rest').focus() }
+$('rest').onclick = () => { $('rest').hidden = true; $('dim').focus() }
 $('pickfrom').onclick = () => openPicker('from')
 $('pickto').onclick = () => openPicker('to')
 $('q2').oninput = drawList

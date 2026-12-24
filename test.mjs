@@ -273,3 +273,43 @@ test('Sessão 94: pausa curta escondida é vista; falta de espaço não perde o 
   remove(store, [])
   assert.deepEqual(gone, ['ratelog'])
 })
+
+test('Sessão 95: intervalo conta do início do envio; chamada demorada conta do fim', async () => {
+  const run = async took => {
+    const store = mem(); let clock = 1000
+    const tg = { ...fake([1], []), async forwardMessagesById() { clock += took } }
+    await copy(base(tg, store, { now: () => clock, sleep: async ms => { clock += ms } }))
+    return Number(store.getItem('next'))
+  }
+  const near = (v, lo, hi) => assert.ok(v >= lo && v <= hi, String(v))
+  near(await run(400), 2500, 4000)     // início (1000) + 1,5 a 3 s
+  near(await run(20000), 22500, 24000) // fim (21000) + 1,5 a 3 s
+})
+test('Sessão 95: degrau guardado pela contagem antiga volta no máximo ao 3', async () => {
+  const { speedOf, speedUp } = await import('./core.js')
+  const store = mem()
+  store.setItem('speed', JSON.stringify({ lvl: 4, ok: 400, calm: 0, cap: 6, capUntil: 0 }))
+  assert.deepEqual([speedOf(store).lvl, speedOf(store).ok], [3, 0])
+  speedUp(store, 100); speedUp(store, 7)
+  assert.deepEqual([speedOf(store).lvl, speedOf(store).ok], [4, 7])
+})
+test('Sessão 95: quiz pendente sem resposta não é pedido de novo; respondido vai', async () => {
+  const store = mem(), sent = []
+  let results = [{ option: 0 }]
+  const quiz = () => ({ id: 2, raw: { _: 'message', media: { _: 'messageMediaPoll', poll: { quiz: true }, results: { results } } } })
+  const tg = {
+    async getMessages(_, ids) { return ids.map(i => i === 2 ? quiz() : m(i)) },
+    async *iterHistory(_, { minId }) { for (const x of [m(3), quiz(), m(1)]) if (x.id > minId) yield x },
+    async forwardMessagesById({ messages }) {
+      sent.push([...messages])
+      if (messages.includes(2) && !results[0].chosen) throw Object.assign(Error('x'), { text: 'QUIZ_ANSWER_MISSING' })
+    },
+  }
+  await copy(base(tg, store))
+  sent.length = 0
+  await copy(base(tg, store))
+  assert.deepEqual([sent, entries(store)[0].pend], [[], [[2]]])
+  results = [{ option: 0, chosen: true, correct: true }]
+  await copy(base(tg, store))
+  assert.deepEqual([sent, entries(store)[0].pend, entries(store)[0].count], [[[2]], [], 3])
+})
