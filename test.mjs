@@ -188,3 +188,27 @@ test('pendência apagada na origem é esquecida', async () => {
   const [e] = entries(store)
   assert.deepEqual([sent, e.pend, e.count], [[1], [], 1])
 })
+
+test('ritmo adaptativo: acelera sem pausas, volta ao piso e trava após FloodWait', async () => {
+  const { speedUp, speedReset, paceNow, PACE, PACE_FAST } = await import('./core.js')
+  const store = mem(); let t = 0; const now = () => t
+  assert.deepEqual(paceNow(store), PACE)
+  for (let i = 0; i < 4; i++) speedUp(store, 100, now)
+  assert.deepEqual(paceNow(store), PACE_FAST)
+  speedUp(store, 1000, now); assert.deepEqual(paceNow(store), PACE_FAST)
+  speedReset(store, now); assert.deepEqual(paceNow(store), PACE)
+  speedUp(store, 1000, now); assert.deepEqual(paceNow(store), PACE)
+  t = 31 * 60000; speedUp(store, 200, now)
+  assert.ok(paceNow(store)[0] < PACE[0] && paceNow(store)[0] > PACE_FAST[0])
+  store.setItem('speed', 'lixo'); assert.deepEqual(paceNow(store), PACE)
+})
+test('cópia: FloodWait zera o ritmo acelerado', async () => {
+  const { speedUp } = await import('./core.js')
+  const store = mem(), now = () => Date.now()
+  for (let i = 0; i < 3; i++) speedUp(store, 100, now)
+  let flood = true
+  const tg = { async *iterHistory() { yield m(2); yield m(1) },
+    async forwardMessagesById() { if (flood) { flood = false; throw Object.assign(Error('x'), { seconds: 1, text: 'FLOOD_WAIT_1' }) } } }
+  await copy({ tg, store, key: '1>2>anon', stop: () => false, sleep: async () => {} })
+  assert.equal(JSON.parse(store.getItem('speed')).lvl, 0)
+})

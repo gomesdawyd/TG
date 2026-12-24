@@ -202,6 +202,27 @@ const ITEM_ERROR = /MESSAGE_ID_INVALID|MSG_ID_INVALID|MEDIA_EMPTY|MEDIA_INVALID|
 const DAY = 86400000
 // ritmo do programa do terminal: 1,5 a 3 s por mensagem enviada, inclusive em lote
 export const PACE = [1500, 3000]
+// Sessão 89: ritmo adaptativo. Parte do ritmo acima (o piso de segurança) e só acelera,
+// em 4 degraus, a cada 100 mensagens enviadas SEM nenhuma pausa do Telegram, até
+// PACE_FAST (cerca de +50%: ~36 por minuto). Qualquer pausa volta ao piso e trava a
+// aceleração por 30 min. Teto escolhido porque o histórico do terminal (v115.0) mostrou
+// FloodWait médio de 22,7 min com ~100 msgs/min; o sustentado seguro observado ali é ~20-30/min.
+export const PACE_FAST = [1000, 2000]
+const SPEED_STEPS = 4, SPEED_STEP_MSGS = 100, CALM_MS = 30 * 60000
+export const speedOf = store => {
+  try { const s = JSON.parse(store.getItem('speed')); if (s && Number.isFinite(s.lvl)) return { lvl: Math.min(SPEED_STEPS, Math.max(0, s.lvl)), ok: s.ok || 0, calm: s.calm || 0 } } catch {}
+  return { lvl: 0, ok: 0, calm: 0 }
+}
+export const paceNow = store => { const t = speedOf(store).lvl / SPEED_STEPS; return PACE.map((v, i) => v + (PACE_FAST[i] - v) * t) }
+export const speedUp = (store, n, now = Date.now) => {
+  const s = speedOf(store)
+  if (now() < s.calm) return
+  s.ok += n
+  while (s.ok >= SPEED_STEP_MSGS && s.lvl < SPEED_STEPS) { s.lvl++; s.ok -= SPEED_STEP_MSGS }
+  if (s.lvl >= SPEED_STEPS) s.ok = 0
+  store.setItem('speed', JSON.stringify(s))
+}
+export const speedReset = (store, now = Date.now) => store.setItem('speed', JSON.stringify({ lvl: 0, ok: 0, calm: now() + CALM_MS }))
 const PLAIN = {
   CHAT_WRITE_FORBIDDEN: 'Você não pode escrever no destino',
   CHANNEL_PRIVATE: 'Você não tem mais acesso a um dos chats',
@@ -304,6 +325,7 @@ export async function copy({ tg, from, to, method = 'anon', key, store, startAft
         if (why === 'RANDOM_ID_DUPLICATE') { n++; continue }
         // falha passageira do servidor: tenta de novo, cada vez mais devagar
         if ((e.code === 500 || e.code === -503) && ++tries < 5) { await pause(3000 * 2 ** tries); continue }
+        if (e.seconds && !/SLOWMODE/.test(why) || /PEER_FLOOD/.test(why)) speedReset(store, now)
         const severe = /PEER_FLOOD/.test(why) || e.seconds > 3600
         if (severe) store.setItem('quarantine', now() + DAY)
         if (severe || !e.seconds) throw e
@@ -317,7 +339,9 @@ export async function copy({ tg, from, to, method = 'anon', key, store, startAft
         await (n ? sleep(wait) : pause(wait))
       }
     }
-    store.setItem('next', now() + sent.length * (PACE[0] + Math.random() * (PACE[1] - PACE[0])))
+    speedUp(store, sent.length, now)
+    const [lo, hi] = paceNow(store)
+    store.setItem('next', now() + sent.length * (lo + Math.random() * (hi - lo)))
     return sent
   }
   let done = 0, refused = 0, dups = 0
