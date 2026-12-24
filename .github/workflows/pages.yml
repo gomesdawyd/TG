@@ -1,14 +1,20 @@
 name: pages
 on: { push: { branches: [main] }, workflow_dispatch: {} }
 permissions: { contents: read, pages: write, id-token: write }
+# envios seguidos entram em fila, sem publicar um por cima do outro
+concurrency: { group: pages, cancel-in-progress: false }
 jobs:
   deploy:
     runs-on: ubuntu-latest
     environment: github-pages
     steps:
       - uses: actions/checkout@v4
-      - run: node --test
-      - run: |
+      - name: Abrir o pacote, se houver
+        run: if [ -f tgcopy.zip ]; then unzip -oq tgcopy.zip; fi
+      - name: Testar
+        run: node --test || { echo "::error::Arquivos incompletos ou de versoes diferentes. Envie o tgcopy.zip mais recente."; exit 1; }
+      - name: Montar o site
+        run: |
           npm install --ignore-scripts --no-save @mtcute/web@0.31.0 esbuild@0.25.0
           mkdir -p site/js && cp index.html site/
           npx esbuild app.js --bundle --format=esm --minify --outfile=site/js/app.js
