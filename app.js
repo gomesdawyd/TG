@@ -1,4 +1,4 @@
-import { DEFAULTS, keyOf, fit, PACE, seal, unseal, copy, METHODS, hkey, entries, matching, remove, merge, dump, legacyKey, adoptLegacy, groups, groupOf, addGroup, removeGroup, setGroup } from './core.js'
+import { dumpLog, DEFAULTS, keyOf, fit, PACE, seal, unseal, copy, METHODS, hkey, entries, matching, remove, merge, dump, legacyKey, adoptLegacy, groups, groupOf, addGroup, removeGroup, setGroup } from './core.js'
 
 const $ = id => document.getElementById(id)
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n }
@@ -308,6 +308,12 @@ $('export').onclick = () => {
   a.click()
   setTimeout(() => URL.revokeObjectURL(a.href), 10000)
 }
+$('exportlog').onclick = () => {
+  const a = el('a', { href: URL.createObjectURL(new Blob([dumpLog(localStorage)], { type: 'application/json' })), download: 'tgcopy-registro-envio.json' })
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000)
+}
+$('clearlog').onclick = () => { if (confirm('Apagar o registro de envio deste aparelho? O histórico de cópias não é afetado.')) { localStorage.removeItem('ratelog'); log('Registro de envio apagado.') } }
 $('import').onchange = () => run(() => exclusive(async () => {
   const file = $('import').files[0]
   $('import').value = ''

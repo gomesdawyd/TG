@@ -222,6 +222,22 @@ export const speedUp = (store, n, now = Date.now) => {
   if (s.lvl >= SPEED_STEPS) s.ok = 0
   store.setItem('speed', JSON.stringify(s))
 }
+// Sessão 90: registro de ritmo para ajuste futuro, BAIXADO pela pessoa. Só números e códigos
+// de erro do Telegram: nunca nomes, IDs de chat, telefone, textos de mensagem ou chaves.
+const LOG_MAX = 3000
+export const logEvent = (store, ev, now = Date.now) => {
+  let l = []
+  try { l = JSON.parse(store.getItem('ratelog')) || [] } catch {}
+  l.push({ t: Math.round(now() / 1000), ...ev })
+  if (l.length > LOG_MAX) l = l.slice(-LOG_MAX)
+  try { store.setItem('ratelog', JSON.stringify(l)) } catch {}
+}
+const safeCode = c => /^[A-Z][A-Z0-9_%]{1,60}$/.test(c || '') ? c : 'OUTRO'
+export const dumpLog = store => {
+  let ev = []
+  try { ev = JSON.parse(store.getItem('ratelog')) || [] } catch {}
+  return JSON.stringify({ tgcopy_registro: 1, aviso: 'Sem nomes, IDs, telefone ou textos. t = segundos Unix; n = mensagens; ms = duração da chamada; lvl = degrau do ritmo (0-4); lo/hi = faixa de espera por mensagem em ms.', piso: PACE, teto: PACE_FAST, eventos: ev })
+}
 export const speedReset = (store, now = Date.now) => store.setItem('speed', JSON.stringify({ lvl: 0, ok: 0, calm: now() + CALM_MS }))
 const PLAIN = {
   CHAT_WRITE_FORBIDDEN: 'Você não pode escrever no destino',
@@ -305,11 +321,14 @@ export async function copy({ tg, from, to, method = 'anon', key, store, startAft
     save(store, h)
   }
   const floods = []
+  let lastSend = 0
+  logEvent(store, { e: 'inicio', total, lvl: speedOf(store).lvl }, now)
   // devolve os IDs que de fato saíram, ou null se foi parado
   const send = async ids => {
     // vale também entre uma cópia e a seguinte
     await pause(Number(store.getItem('next') || 0) - now())
     if (stop()) return null
+    const t0 = now()
     const { sent, steps } = how.rebuild ? await rebuild({ tg, from, to, ids, how, randomId })
       : { sent: ids, steps: [() => tg.forwardMessagesById({ fromChatId: from, toChatId: to, messages: ids, ...how.params })] }
     let tries = 0
@@ -325,6 +344,7 @@ export async function copy({ tg, from, to, method = 'anon', key, store, startAft
         if (why === 'RANDOM_ID_DUPLICATE') { n++; continue }
         // falha passageira do servidor: tenta de novo, cada vez mais devagar
         if ((e.code === 500 || e.code === -503) && ++tries < 5) { await pause(3000 * 2 ** tries); continue }
+        logEvent(store, { e: 'erro', cod: safeCode(why.replace(/\d+/g, 'N')), s: e.seconds ?? null, lvl: speedOf(store).lvl, n: ids.length, rec15: floods.filter(x => now() - x < 900000).length, http: e.code ?? null }, now)
         if (e.seconds && !/SLOWMODE/.test(why) || /PEER_FLOOD/.test(why)) speedReset(store, now)
         const severe = /PEER_FLOOD/.test(why) || e.seconds > 3600
         if (severe) store.setItem('quarantine', now() + DAY)
@@ -339,8 +359,11 @@ export async function copy({ tg, from, to, method = 'anon', key, store, startAft
         await (n ? sleep(wait) : pause(wait))
       }
     }
+    const gap = lastSend ? Math.round((t0 - lastSend) / 1000) : null
+    lastSend = now()
     speedUp(store, sent.length, now)
     const [lo, hi] = paceNow(store)
+    logEvent(store, { e: 'envio', n: sent.length, ms: now() - t0, gap, lvl: speedOf(store).lvl, lo: Math.round(lo), hi: Math.round(hi), met: how.rebuild ? 'remontado' : 'encaminhar' }, now)
     store.setItem('next', now() + sent.length * (lo + Math.random() * (hi - lo)))
     return sent
   }
@@ -351,7 +374,7 @@ export async function copy({ tg, from, to, method = 'anon', key, store, startAft
     const repeats = repeated(batch.flat()), ids = batch.flat().filter(id => !repeats.includes(id) && !gone.has(id))
     try {
       const sent = ids.length ? await send(ids) : []
-      if (!sent) return log(`Parado. Enviadas agora: ${done}.`)
+      if (!sent) { logEvent(store, { e: 'parada', enviadas: done }, now); return log(`Parado. Enviadas agora: ${done}.`) }
       // repetidas e as sem nada a enviar contam como vistas, não como enviadas
       commit(batch, true, batch.flat().filter(id => !sent.includes(id)))
       done += sent.length
@@ -366,6 +389,7 @@ export async function copy({ tg, from, to, method = 'anon', key, store, startAft
     log(status)
     progress(total - queue.flat(2).length, total)
   }
+  logEvent(store, { e: 'fim', enviadas: done, repetidas: dups, recusadas: refused }, now)
   log(`Concluído. Enviadas: ${done}.` + (dups ? ` Repetidas ignoradas: ${dups}.` : '') + (refused ? ` Recusadas pelo Telegram: ${refused} (serão tentadas de novo na próxima cópia).` : ''))
   return true
 }

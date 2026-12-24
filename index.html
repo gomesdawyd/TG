@@ -65,7 +65,7 @@ dialog::backdrop{background:#0008}dialog p{overflow-wrap:anywhere}
 <p id="empty">Nada registrado ainda.</p>
 <div id="hchatbox" class="box"><h2>Apagar um chat de todo o histórico</h2><select id="hchat" aria-label="Chat"></select><button id="erasechat" class="danger">Apagar este chat</button></div>
 <div id="routes"></div>
-<div class="box"><h2>Levar para outro aparelho</h2><button id="export">Baixar cópia do histórico</button><label class="file">Importar histórico<input id="import" type="file" accept=".json,application/json"></label></div>
+<div class="box"><h2>Levar para outro aparelho</h2><button id="export">Baixar cópia do histórico</button></div><div class="box"><h2>Registro de envio (para ajustes)</h2><p>Arquivo só com números: horários, quantidades, tempos e códigos de pausa do Telegram. Não tem nomes, números de chat, telefone nem textos.</p><button id="exportlog">Baixar registro de envio</button><button id="clearlog">Apagar registro de envio</button><label class="file">Importar histórico<input id="import" type="file" accept=".json,application/json"></label></div>
 </section>
 <details><summary>Ajuda</summary><p><b>Copiar:</b> escolha origem, método e destino. <b>Parar</b> é seguro. <b>Grupos:</b> destinos do mesmo grupo não repetem fotos e arquivos. <b>Histórico:</b> o que o app lembra de ter enviado; apagar pode causar repetições.</p><p>As pausas entre envios protegem sua conta.</p></details>
 <button id="lock">Bloquear</button>

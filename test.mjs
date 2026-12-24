@@ -212,3 +212,18 @@ test('cópia: FloodWait zera o ritmo acelerado', async () => {
   await copy({ tg, store, key: '1>2>anon', stop: () => false, sleep: async () => {} })
   assert.equal(JSON.parse(store.getItem('speed')).lvl, 0)
 })
+
+test('registro de envio: só números e códigos, sem dados privados, baixável', async () => {
+  const { dumpLog } = await import('./core.js')
+  const store = mem(); let calls = 0
+  const tg = { async *iterHistory() { yield m(3); yield m(2); yield m(1) },
+    async forwardMessagesById() { if (calls++ === 0) throw Object.assign(Error('Maria Silva'), { seconds: 7, text: 'FLOOD_WAIT_7' }) } }
+  await copy({ tg, store, key: '111>222>anon', stop: () => false, sleep: async () => {}, from: 'SEGREDO-FROM', to: 'SEGREDO-TO' })
+  const out = dumpLog(store), d = JSON.parse(out)
+  const ev = d.eventos.map(x => x.e)
+  assert.deepEqual(ev, ['inicio', 'erro', 'envio', 'fim'])
+  assert.equal(d.eventos[1].cod, 'FLOOD_WAIT_N'); assert.equal(d.eventos[1].s, 7)
+  for (const bad of ['111', '222', 'Maria', 'SEGREDO']) assert.ok(!out.includes(bad), bad)
+  const t2 = mem(); await assert.rejects(copy({ tg: { async *iterHistory() { yield m(1) }, async forwardMessagesById() { throw Error('Chat do João') } }, store: t2, key: '1>2>anon', stop: () => false, sleep: async () => {} }))
+  assert.ok(!dumpLog(t2).includes('João'))
+})
