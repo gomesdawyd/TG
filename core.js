@@ -169,11 +169,12 @@ async function rebuild({ tg, from, to, ids, how, randomId }) {
     const x = kind && r.media[kind]
     if (!x?.accessHash) return null
     const id = { _: kind === 'photo' ? 'inputPhoto' : 'inputDocument', id: x.id, accessHash: x.accessHash, fileReference: x.fileReference }
-    return { _: kind === 'photo' ? 'inputMediaPhoto' : 'inputMediaDocument', id, spoiler: how.spoiler }
+    return { _: kind === 'photo' ? 'inputMediaPhoto' : 'inputMediaDocument', id, spoiler: how.spoiler && (kind === 'photo' || /^(image|video)\//.test(x.mimeType)) }
   }
   const caption = r => how.noCaption ? '' : r.message ?? ''
   // enquete, contato, localização etc. seguem como o objeto original, como no terminal
-  const rich = r => r.media && !['messageMediaPhoto', 'messageMediaDocument', 'messageMediaWebPage', 'messageMediaEmpty'].includes(r.media._)
+  const sticker = r => !how.textOnly && r.media?.document?.attributes?.some(a => a._ === 'documentAttributeSticker')
+  const rich = r => r.media && (sticker(r) || !['messageMediaPhoto', 'messageMediaDocument', 'messageMediaWebPage', 'messageMediaEmpty'].includes(r.media._))
   const forward = list => () => tg.forwardMessagesById({ fromChatId: from, toChatId: to, messages: list, noAuthor: true })
   const call = req => () => tg.call(req)
   const sent = [], steps = []
@@ -223,7 +224,8 @@ export async function copy({ tg, from, to, method = 'anon', key, store, startAft
   const clock = ms => `${Math.floor(ms / 60000)}:${String(Math.ceil(ms / 1000) % 60).padStart(2, '0')}`
   // pausas longas mostram contagem regressiva, para não parecer travado
   const pause = async ms => {
-    for (const long = ms > 5000; ms > 0 && !stop(); ms -= 1000) {
+    // pelo relógio: em aba escondida o navegador atrasa os temporizadores
+    for (const long = ms > 5000, end = Date.now() + ms; ms > 0 && !stop(); ms = Math.min(ms - 1000, end - Date.now())) {
       if (long) log(`${status} · próximo envio em ${clock(Math.floor(ms / 1000) * 1000)}`)
       await sleep(Math.min(ms, 1000))
     }
@@ -253,6 +255,17 @@ export async function copy({ tg, from, to, method = 'anon', key, store, startAft
   const repeated = ids => {
     const seen = new Set()
     return ids.filter(id => { const k = media.get(id); if (!k) return false; const dup = known.has(k) || seen.has(k); seen.add(k); return dup })
+  }
+
+  // pendências: relê para saber a mídia e para esquecer as apagadas na origem
+  const gone = new Set(), old = rec.pend.flat()
+  for (let i = 0; i < old.length; i += 100) {
+    const ids = old.slice(i, i + 100), found = await tg.getMessages(from, ids)
+    ids.forEach((id, n) => {
+      const raw = found[n]?.raw
+      if (!raw || raw._ === 'messageEmpty') gone.add(id)
+      else if (!how.textOnly && mediaKey(raw)) media.set(id, mediaKey(raw))
+    })
   }
 
   // relê antes de gravar, para não desfazer mudanças feitas fora desta cópia
@@ -311,7 +324,7 @@ export async function copy({ tg, from, to, method = 'anon', key, store, startAft
   while (queue.length) {
     const batch = queue.shift()
     // decidido na hora do envio: se o primeiro exemplar for recusado, o repetido ainda tem a sua vez
-    const repeats = repeated(batch.flat()), ids = batch.flat().filter(id => !repeats.includes(id))
+    const repeats = repeated(batch.flat()), ids = batch.flat().filter(id => !repeats.includes(id) && !gone.has(id))
     try {
       const sent = ids.length ? await send(ids) : []
       if (!sent) return log(`Parado. Enviadas agora: ${done}.`)

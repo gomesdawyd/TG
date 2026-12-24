@@ -37,6 +37,7 @@ test('erro definitivo não avança o ponto de retomada', async () => {
 
 const base = (tg, store, extra) => ({ tg, store, key: '1>2>anon', stop: () => false, sleep: async () => {}, ...extra })
 const fake = (ids, sent, bad = []) => ({
+  async getMessages(_, list) { return list.map(i => ids.includes(i) ? m(i) : null) },
   async *iterHistory() { for (const i of [...ids].reverse()) yield m(i) },
   async forwardMessagesById({ messages }) {
     if (messages.some(i => bad.includes(i))) throw Object.assign(Error('x'), { text: 'MESSAGE_ID_INVALID' })
@@ -153,7 +154,7 @@ test('3 pausas seguidas suspendem o destino', async () => {
 
 const raw = [
   { id: 1, _: 'message', message: 'oi', media: { _: 'messageMediaPhoto', photo: { id: 7, accessHash: 1 } } },
-  { id: 2, _: 'message', message: '', media: { _: 'messageMediaDocument', document: { id: 8, accessHash: 1 } } },
+  { id: 2, _: 'message', message: '', media: { _: 'messageMediaDocument', document: { id: 8, accessHash: 1, mimeType: 'video/mp4' } } },
   { id: 3, _: 'message', message: '', media: { _: 'messageMediaPoll' } },
 ]
 const builder = calls => ({
@@ -178,4 +179,12 @@ test('opções impossíveis se ajustam e as chaves antigas continuam valendo', (
   assert.equal(keyOf(fit({ ...DEFAULTS, author: true, caption: false }, 'caption')), 'nocap')
   assert.equal(keyOf(fit({ ...DEFAULTS, media: false, spoiler: true }, 'spoiler')), 'spoiler')
   for (const k of ['anon', 'nocap', 'fwd', 'spoiler', 'text', 'plain']) assert.equal(keyOf(METHODS[k].flags), k)
+})
+
+test('pendência apagada na origem é esquecida', async () => {
+  const store = mem(), sent = []
+  await copy(base(fake([1, 2], sent, [2]), store))
+  await copy(base(fake([1], sent), store))
+  const [e] = entries(store)
+  assert.deepEqual([sent, e.pend, e.count], [[1], [], 1])
 })

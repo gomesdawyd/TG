@@ -19,10 +19,16 @@ const size = list => {
   return plural(n, 'mensagem', 'mensagens') + (old ? ' + cópias antigas sem contagem' : '')
 }
 
+// erros comuns do primeiro acesso, em português
+const ERRORS = {
+  API_ID_INVALID: 'API ID ou API Hash incorretos', PHONE_NUMBER_INVALID: 'Telefone inválido: use +55, DDD e número',
+  PHONE_CODE_INVALID: 'Código incorreto', PHONE_CODE_EXPIRED: 'O código venceu: tente de novo',
+  PASSWORD_HASH_INVALID: 'Senha de duas etapas incorreta', 'FLOOD_WAIT_%d': 'O Telegram pediu para esperar',
+}
 async function run(f) {
-  if (busy) return
+  if (busy) return log('Aguarde: há uma operação em andamento.')
   busy = true
-  try { await f() } catch (e) { log('Erro: ' + e.message) } finally { busy = false }
+  try { await f() } catch (e) { log('Erro: ' + (ERRORS[e.text] ?? e.message) + (ERRORS[e.text] && e.seconds ? ` (${e.seconds}s)` : '')) } finally { busy = false }
 }
 // uma cópia ou edição por vez, mesmo com várias abas abertas
 const exclusive = f => navigator.locks.request('tg-copy', { ifAvailable: true }, free => {
@@ -177,8 +183,9 @@ function tab(which) {
 function pick(from, to) {
   if (busy) return
   tab('copy')
-  $('from').value = from; $('to').value = to
-  summary()
+  $('from').value = from
+  side = 'to'
+  choose(to) // também recupera o método usado
 }
 
 // cada par é uma escolha, como no Telegram: [opção, texto se ligada, texto se desligada, ordem]
@@ -220,6 +227,7 @@ $('login').onsubmit = e => { e.preventDefault(); run(async () => {
   const v = saved ? await unseal(pass, saved) : { apiId: Number(await ask('API ID', 'text', 'Entre em my.telegram.org com seu telefone, abra “API development tools” e copie o número api_id.')), apiHash: (await ask('API Hash', 'password', 'Na mesma página, copie o código api_hash.')).trim() }
   const { TelegramClient } = await import('@mtcute/web'), { MemoryStorage } = await import('@mtcute/core')
   ;({ randomLong } = await import('@mtcute/core/utils.js'))
+  await tg?.destroy?.()?.catch(() => {}) // sobra de uma tentativa anterior
   tg = new TelegramClient({ apiId: v.apiId, apiHash: v.apiHash, storage: new MemoryStorage() })
   await tg.start({ session: v.session, phone: () => ask('Telefone (+55…)', 'tel', 'Com o código do país e o DDD.'), code: () => ask('Código recebido', 'text', 'O Telegram envia o código no próprio aplicativo ou por SMS.'), password: () => ask('Senha de duas etapas', 'password') })
   v.session = await tg.exportSession()
@@ -227,14 +235,14 @@ $('login').onsubmit = e => { e.preventDefault(); run(async () => {
   $('pass').value = ''
   log('Carregando seus chats…')
   peers.clear()
-  for await (const d of tg.iterDialogs()) {
+  for await (const d of tg.iterDialogs({ archived: 'keep' })) {
     const p = d.peer ?? d.chat, raw = p.raw ?? {}
     if (raw.deactivated || raw.left || /Forbidden$/.test(raw._)) continue
     const admin = raw.creator || raw.adminRights
-    const write = raw.broadcast ? !!(raw.creator || raw.adminRights?.postMessages)
-      : !!(admin || !(raw.bannedRights?.sendMessages || raw.defaultBannedRights?.sendMessages))
+    const write = !raw.deleted && (raw.broadcast ? !!(raw.creator || raw.adminRights?.postMessages)
+      : !!(admin || !(raw.bannedRights?.sendMessages || raw.defaultBannedRights?.sendMessages)))
     // guarda o endereço completo agora: o cache pode trocá-lo por uma cópia "min", recusada pelo Telegram
-    peers.set(p.id, { peer: p.inputPeer, name: p.displayName, read: !raw.noforwards, write })
+    peers.set(p.id, { peer: p.inputPeer, name: raw.self ? 'Mensagens salvas' : p.displayName, read: !raw.noforwards, write })
   }
   await navigator.storage?.persist?.().catch(() => {})
   $('login').hidden = true; $('app').hidden = false
