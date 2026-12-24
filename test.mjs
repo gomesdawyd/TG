@@ -194,8 +194,9 @@ test('ritmo adaptativo: acelera sem pausas, volta ao piso e trava após FloodWai
   const store = mem(); let t = 0; const now = () => t
   assert.deepEqual(paceNow(store), PACE)
   for (let i = 0; i < 4; i++) speedUp(store, 100, now)
-  assert.deepEqual(paceNow(store), PACE_FAST)
-  speedUp(store, 1000, now); assert.deepEqual(paceNow(store), PACE_FAST)
+  assert.deepEqual(paceNow(store), [1000, 2000])
+  speedUp(store, 499, now); assert.deepEqual(paceNow(store), [1000, 2000])
+  speedUp(store, 501, now); assert.deepEqual(paceNow(store), PACE_FAST)
   speedReset(store, now); assert.deepEqual(paceNow(store), PACE)
   speedUp(store, 1000, now); assert.deepEqual(paceNow(store), PACE)
   t = 31 * 60000; speedUp(store, 200, now)
@@ -226,4 +227,49 @@ test('registro de envio: só números e códigos, sem dados privados, baixável'
   for (const bad of ['111', '222', 'Maria', 'SEGREDO']) assert.ok(!out.includes(bad), bad)
   const t2 = mem(); await assert.rejects(copy({ tg: { async *iterHistory() { yield m(1) }, async forwardMessagesById() { throw Error('Chat do João') } }, store: t2, key: '1>2>anon', stop: () => false, sleep: async () => {} }))
   assert.ok(!dumpLog(t2).includes('João'))
+})
+
+test('Sessão 91: recusa respeita o ritmo e quiz é explicado', async () => {
+  const o = {}, store = { getItem: k => o[k] ?? null, setItem: (k, v) => { o[k] = String(v) }, removeItem: k => { delete o[k] } }
+  const msg = id => ({ id, raw: { _: 'message', id, media: { _: 'messageMediaPoll' } } })
+  let clock = 1e12, screen = ''
+  const times = [], fail = async () => { times.push(clock); throw Object.assign(Error('x'), { text: 'QUIZ_ANSWER_MISSING' }) }
+  const tg = { async *iterHistory() { yield msg(2); yield msg(1) }, getMessages: async (c, ids) => ids.map(msg), forwardMessagesById: fail, call: fail }
+  await copy({ tg, from: 1, to: 2, key: '1>2>anon', store, randomId: () => 1, stop: () => false, now: () => clock, sleep: async ms => { clock += ms }, log: t => { screen = t } })
+  assert.ok(times.at(-1) - times.at(-2) >= 1400, String(times))
+  assert.match(screen, /Quizzes \(2\)/)
+})
+
+test('Sessão 92: pausa no degrau máximo limita o teto por 7 dias', async () => {
+  const { speedUp, speedReset, paceNow, PACE_FAST } = await import('./core.js')
+  const store = mem(); let t = 0; const now = () => t
+  speedUp(store, 5000, now); speedReset(store, now)
+  t = 3600000; speedReset(store, now) // segunda pausa já no piso não rebaixa o teto
+  t += 3600000; speedUp(store, 5000, now); assert.deepEqual(paceNow(store), [850, 1700])
+  t += 8 * 86400000; speedUp(store, 500, now); assert.deepEqual(paceNow(store), PACE_FAST)
+})
+
+test('Sessão 93: registro só aceita campos permitidos, com tempo relativo', async () => {
+  const { logEvent, dumpLog, BUILD } = await import('./core.js')
+  const { readFileSync } = await import('node:fs')
+  const store = mem()
+  store.setItem('ratelog', JSON.stringify([{ t: 1700000000, e: 'envio', nome: 'Maria', chat: 123456, cod: 'texto livre', modo: 'Maria' }]))
+  logEvent(store, { e: 'oculto', telefone: '+5571', tipo: 'Maria' }, () => 1700000009000)
+  assert.deepEqual(JSON.parse(dumpLog(store)).eventos, [{ t: 0, e: 'envio' }, { t: 9, e: 'oculto' }])
+  assert.ok(readFileSync(new URL('./index.html', import.meta.url), 'utf8').includes(`TG Copy ${BUILD}<`))
+})
+
+test('Sessão 94: pausa curta escondida é vista; falta de espaço não perde o histórico', async () => {
+  const { noteRpc, speedUp, speedOf, dumpLog, remove } = await import('./core.js')
+  const store = mem()
+  speedUp(store, 400)
+  noteRpc(store, 'messages.getHistory', 'FLOOD_WAIT_5'); assert.equal(speedOf(store).lvl, 4)
+  noteRpc(store, 'messages.sendMedia', undefined); assert.equal(speedOf(store).lvl, 4)
+  noteRpc(store, 'messages.sendMedia', 'FLOOD_WAIT_5'); assert.equal(speedOf(store).lvl, 0)
+  assert.deepEqual(JSON.parse(dumpLog(store)).eventos.map(e => e.etapa), ['leitura', 'envio'])
+  const set = store.setItem, gone = []
+  store.removeItem = k => gone.push(k)
+  store.setItem = (k, v) => { if (k === 'hist' && !gone.includes('ratelog')) throw Error('quota'); set(k, v) }
+  remove(store, [])
+  assert.deepEqual(gone, ['ratelog'])
 })

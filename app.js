@@ -1,4 +1,4 @@
-import { dumpLog, DEFAULTS, keyOf, fit, PACE, seal, unseal, copy, METHODS, hkey, entries, matching, remove, merge, dump, legacyKey, adoptLegacy, groups, groupOf, addGroup, removeGroup, setGroup } from './core.js'
+import { noteRpc, logEvent, dumpLog, DEFAULTS, keyOf, fit, PACE, seal, unseal, copy, METHODS, hkey, entries, matching, remove, merge, dump, legacyKey, adoptLegacy, groups, groupOf, addGroup, removeGroup, setGroup } from './core.js'
 
 const $ = id => document.getElementById(id)
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n }
@@ -225,10 +225,16 @@ $('login').onsubmit = e => { e.preventDefault(); run(async () => {
   if (!saved && await ask('Repita a senha do cofre', 'password', 'Esta senha protege seu login neste aparelho. Ela não pode ser recuperada.') !== pass) throw Error('As senhas não conferem')
   log('Abrindo…')
   const v = saved ? await unseal(pass, saved) : { apiId: Number(await ask('API ID', 'text', 'Entre em my.telegram.org com seu telefone, abra “API development tools” e copie o número api_id.')), apiHash: (await ask('API Hash', 'password', 'Na mesma página, copie o código api_hash.')).trim() }
-  const { TelegramClient } = await import('@mtcute/web'), { MemoryStorage } = await import('@mtcute/core')
+  const { TelegramClient } = await import('@mtcute/web'), { MemoryStorage, networkMiddlewares } = await import('@mtcute/core')
   ;({ randomLong } = await import('@mtcute/core/utils.js'))
   await tg?.destroy?.()?.catch(() => {}) // sobra de uma tentativa anterior
-  tg = new TelegramClient({ apiId: v.apiId, apiHash: v.apiHash, storage: new MemoryStorage() })
+  // fica depois das camadas padrão para ver cada resposta antes da espera automática; não altera nada
+  const watch = async (ctx, next) => {
+    const res = await next(ctx)
+    noteRpc(localStorage, ctx.request._, res?.errorMessage)
+    return res
+  }
+  tg = new TelegramClient({ apiId: v.apiId, apiHash: v.apiHash, storage: new MemoryStorage(), network: { middlewares: [...networkMiddlewares.basic(), watch] } })
   await tg.start({ session: v.session, phone: () => ask('Telefone (+55…)', 'tel', 'Com o código do país e o DDD.'), code: () => ask('Código recebido', 'text', 'O Telegram envia o código no próprio aplicativo ou por SMS.'), password: () => ask('Senha de duas etapas', 'password') })
   v.session = await tg.exportSession()
   localStorage.setItem('vault', await seal(pass, v))
@@ -269,6 +275,9 @@ $('go').onclick = () => run(() => exclusive(async () => {
   const wake = async () => { if (!document.hidden) awake = await navigator.wakeLock?.request('screen').catch(() => null) }
   await wake()
   document.addEventListener('visibilitychange', wake)
+  const mark = ev => logEvent(localStorage, { e: ev.type === 'visibilitychange' ? (document.hidden ? 'oculto' : 'visivel') : ev.type })
+  const marks = [[document, 'visibilitychange'], [window, 'offline'], [window, 'online']]
+  for (const [target, type] of marks) target.addEventListener(type, mark)
   $('bar').hidden = true
   try {
     const finished = await copy({
@@ -286,6 +295,7 @@ $('go').onclick = () => run(() => exclusive(async () => {
     if (finished) localStorage.removeItem('job')
   } finally {
     document.removeEventListener('visibilitychange', wake)
+    for (const [target, type] of marks) target.removeEventListener(type, mark)
     await awake?.release()
     $('form').disabled = false; $('stop').hidden = true
     render()

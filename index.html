@@ -38,7 +38,7 @@ dialog::backdrop{background:#0008}dialog p{overflow-wrap:anywhere}
 #menu button::before{content:"✓";display:inline-block;width:1.6rem;visibility:hidden;color:var(--accent)}
 #menu [aria-checked=true]::before{visibility:visible}
 </style>
-<h1>TG Copy 12</h1>
+<h1>TG Copy 16</h1>
 <form id="login"><label for="pass">Senha do cofre (12 ou mais caracteres)</label><input id="pass" type="password" autocomplete="current-password"><button class="primary">Abrir</button></form>
 <form id="ask" hidden><label id="q" for="ans"></label><p id="help"></p><input id="ans" autocomplete="off"><button class="primary">OK</button></form>
 <main id="app" hidden>
@@ -65,7 +65,7 @@ dialog::backdrop{background:#0008}dialog p{overflow-wrap:anywhere}
 <p id="empty">Nada registrado ainda.</p>
 <div id="hchatbox" class="box"><h2>Apagar um chat de todo o histórico</h2><select id="hchat" aria-label="Chat"></select><button id="erasechat" class="danger">Apagar este chat</button></div>
 <div id="routes"></div>
-<div class="box"><h2>Levar para outro aparelho</h2><button id="export">Baixar cópia do histórico</button></div><div class="box"><h2>Registro de envio (para ajustes)</h2><p>Arquivo só com números: horários, quantidades, tempos e códigos de pausa do Telegram. Não tem nomes, números de chat, telefone nem textos.</p><button id="exportlog">Baixar registro de envio</button><button id="clearlog">Apagar registro de envio</button><label class="file">Importar histórico<input id="import" type="file" accept=".json,application/json"></label></div>
+<div class="box"><h2>Levar para outro aparelho</h2><button id="export">Baixar cópia do histórico</button><label class="file">Importar histórico<input id="import" type="file" accept=".json,application/json"></label></div><div class="box"><h2>Registro de envio (para ajustes)</h2><p>Só tempos, quantidades, tipos de conteúdo e códigos do Telegram, sem data ou horário. Não tem nomes, números de chat, telefone nem textos.</p><button id="exportlog">Baixar registro de envio</button><button id="clearlog">Apagar registro de envio</button></div>
 </section>
 <details><summary>Ajuda</summary><p><b>Copiar:</b> escolha origem, método e destino. <b>Parar</b> é seguro. <b>Grupos:</b> destinos do mesmo grupo não repetem fotos e arquivos. <b>Histórico:</b> o que o app lembra de ter enviado; apagar pode causar repetições.</p><p>As pausas entre envios protegem sua conta.</p></details>
 <button id="lock">Bloquear</button>
