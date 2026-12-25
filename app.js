@@ -19,7 +19,7 @@ function drawPace() {
   $('rsit').textContent = MODES[s.mode]
   $('ruse').max = s.cap
   $('ruse').value = Math.min(s.used, s.cap)
-  $('rtext').textContent = `Nesta hora: ${s.used.toLocaleString('pt-BR')} de ${s.cap.toLocaleString('pt-BR')} remessas (um lote ou álbum conta como uma). Máximo atual: ${s.top} mensagens por minuto.` + (s.hits ? ` Pausas com que o app já aprendeu: ${s.hits}.` : '')
+  $('rtext').textContent = `Nesta hora: ${s.used.toLocaleString('pt-BR')} de ${s.cap.toLocaleString('pt-BR')} envios (um lote ou álbum conta como um). Máximo atual: ${s.top} mensagens por minuto.` + (s.hits ? ` Pausas com que o app já aprendeu: ${s.hits}.` : '')
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 let tg, busy, stopped
@@ -112,6 +112,7 @@ function openPicker(which) {
 // como no terminal, cada caminho lembra o método usado
 function choose(id) {
   $(side).value = id
+  $('after').value = '' // o “pular até o nº” vale só para o par em que foi digitado
   $('picker').close()
   const [used] = matching(entries(localStorage), { from: Number($('from').value), to: Number($('to').value) })
   if (used) $('method').value = used.method
@@ -283,6 +284,7 @@ $('go').onclick = () => run(() => exclusive(async () => {
   const from = Number($('from').value), to = Number($('to').value), method = $('method').value
   if (!from || !to) throw Error('Escolha a origem e o destino')
   if (from === to) throw Error('Origem e destino são iguais')
+  if (!peers.has(from) || !peers.has(to)) throw Error('Você não tem mais acesso a um desses chats. Escolha outro.')
   const startAfter = Number($('after').value || 0)
   if (!Number.isSafeInteger(startAfter) || startAfter < 0) throw Error('O número da mensagem é inválido')
   await adoptLegacy(localStorage, from, to)
@@ -314,15 +316,16 @@ $('go').onclick = () => run(() => exclusive(async () => {
       tg, from: peers.get(from).peer, to: peers.get(to).peer, method, key: hkey(from, to, method),
       store: localStorage, startAfter, randomId: () => randomLong(), stop: () => stopped, sleep, log,
       progress: (done, total) => { $('bar').hidden = false; $('bar').max = total; $('bar').value = done },
-      confirm: async ({ fresh, pending }) => await dialog({
+      confirm: async ({ fresh, pending, minutes }) => await dialog({
         title: 'Enviar agora?',
         lines: [`De: ${name(from)}`, `Para: ${name(to)}`, `Como: ${METHODS[method].label}`,
           `${plural(fresh, 'mensagem nova', 'mensagens novas')}` + (pending ? ` e ${plural(pending, 'pendente', 'pendentes')}` : ''),
-          `Tempo estimado: cerca de ${plural(Math.ceil((fresh + pending) / ritmo.status(localStorage).rate), 'minuto', 'minutos')}. A velocidade se ajusta sozinha. Deixe o app aberto na tela.`],
+          ...(startAfter ? [`Pulando as mensagens até a nº ${startAfter}`] : []),
+          `Tempo estimado: cerca de ${ritmo.duration(minutes)}. A velocidade se ajusta sozinha. Deixe o app aberto na tela.`],
         yes: 'Enviar',
       }) && (localStorage.setItem('job', JSON.stringify({ from, to, method })), log('Enviando…'), $('dim').hidden = false, true),
     })
-    if (finished) localStorage.removeItem('job')
+    if (finished) { localStorage.removeItem('job'); $('after').value = '' }
   } finally {
     document.removeEventListener('visibilitychange', wake)
     for (const [target, type] of marks) target.removeEventListener(type, mark)

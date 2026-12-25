@@ -211,7 +211,7 @@ const ITEM_ERROR = /MESSAGE_ID_INVALID|MSG_ID_INVALID|MEDIA_EMPTY|MEDIA_INVALID|
 const DAY = 86400000
 // Sessão 90: registro de ritmo para ajuste futuro, BAIXADO pela pessoa. Só números e códigos
 // de erro do Telegram: nunca nomes, IDs de chat, telefone, textos de mensagem ou chaves.
-export const BUILD = 18
+export const BUILD = 19
 const LOG_MAX = 5000
 // Sessão 93: lista fechada. Campo ou valor fora dela não é gravado nem exportado.
 const NUM = 't v total lvl n ms gap lo hi s rec15 http enviadas repetidas recusadas pendentes lidas leitura dur tentativa texto foto arquivo enquete outro velocidade teto cota hora de para espera'.split(' ')
@@ -262,10 +262,11 @@ export async function copy({ tg, from, to, method = 'anon', key, store, startAft
   const blocked = Number(store.getItem('quarantine') || 0) - now()
   if (blocked > 0) throw Error(`O Telegram limitou sua conta. Cópias pausadas por mais ${Math.ceil(blocked / 3600000)}h`)
   const dest = key.split('>')[1], cool = Number(store.getItem('cool:' + dest) || 0) - now()
-  if (cool > 0) throw Error(`Muitas pausas seguidas neste destino. Volte em ${Math.ceil(cool / 60000)} min`)
+  if (cool > 0) throw Error(`Muitas pausas seguidas neste destino. Volte em ${ritmo.duration(Math.ceil(cool / 60000))}`)
   const rec = load(store)[key] ?? { last: 0, count: 0, pend: [] }
   const after = Math.max(rec.last, startAfter), msgs = [], media = new Map()
-  const fail = step => e => { const why = e.text || e.message; logEvent(store, { e: 'falha', etapa: step.includes('ler') ? 'leitura' : 'envio', cod: safeCode(String(why).replace(/%d|\d+/g, 'N')) }, now); throw Error(`${step}: ${PLAIN[why] ?? why}`) }
+  const fail = step => e => { const why = e.text || e.message; logEvent(store, { e: 'falha', etapa: step.includes('ler') ? 'leitura' : 'envio', cod: safeCode(String(why).replace(/%d|\d+/g, 'N')) }, now); const wait = e.seconds && `O Telegram pediu para esperar ${ritmo.duration(Math.ceil(e.seconds / 60))}. Tente de novo depois`
+    throw Error(`${step}: ${wait || (PLAIN[why] ?? why)}`) }
   let status = 'Aguardando'
   const clock = ms => `${Math.floor(ms / 60000)}:${String(Math.ceil(ms / 1000) % 60).padStart(2, '0')}`
   // pausas longas mostram contagem regressiva, para não parecer travado
@@ -296,7 +297,8 @@ export async function copy({ tg, from, to, method = 'anon', key, store, startAft
   const queue = [...retry, ...pack(units(msgs), how.rebuild ? 1 : 100)]
   const total = queue.flat(2).length
   if (!total) { log('Nada novo para copiar.'); return true }
-  if (!await confirm({ fresh: msgs.length, pending: rec.pend.flat().length })) return log('Cancelado. Nada foi enviado.')
+  const minutes = ritmo.estimate(store, queue.map(b => b.flat().length), now())
+  if (!await confirm({ fresh: msgs.length, pending: rec.pend.flat().length, minutes })) return log('Cancelado. Nada foi enviado.')
 
   // mídias que este destino (ou o grupo dele) já recebeu com o mesmo resultado visual, de qualquer origem
   const mates = groupOf(store, Number(dest))?.ids ?? [Number(dest)]
@@ -377,7 +379,10 @@ export async function copy({ tg, from, to, method = 'anon', key, store, startAft
         }
         log(`O Telegram pediu uma pausa de ${e.seconds}s…`)
         status = 'O Telegram pediu uma pausa'
-        const wait = (e.seconds + 2 + Math.random() * 3) * 1000
+        // depois de uma pausa longa, o limite do Telegram costuma demorar mais que o avisado para abrir:
+        // voltar no segundo exato gerou 3 novas pausas seguidas e suspendeu o destino (registro real)
+        const margin = e.seconds >= 300 ? Math.min(300, e.seconds / 4) : 0
+        const wait = (e.seconds + margin + 2 + Math.random() * 3) * 1000
         await (n ? sleep(wait) : pause(wait))
       }
     }
@@ -391,7 +396,8 @@ export async function copy({ tg, from, to, method = 'anon', key, store, startAft
     logEvent(store, { e: 'envio', tipo: kinds.get(sent[0]), n: sent.length, ms: now() - t0, gap, velocidade: rate, cota: cap, hora: used, espera, met: how.rebuild ? 'remontado' : 'encaminhar' }, now)
     // o intervalo conta do início do envio: o tempo da própria chamada não é esperado duas vezes.
     // Se a chamada demorou (espera automática, rede ruim, app suspenso), conta do fim.
-    store.setItem('next', (now() - t0 < 3000 ? t0 : now()) + espera)
+    // já enviado: uma falha aqui não pode impedir a gravação no histórico (repetiria o envio)
+    try { store.setItem('next', (now() - t0 < 3000 ? t0 : now()) + espera) } catch {}
     return sent
   }
   let done = 0, refused = 0, dups = 0, quiz = 0

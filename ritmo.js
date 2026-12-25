@@ -104,6 +104,15 @@ export function room(store, now = Date.now()) {
   return w.length < cap ? 0 : w[w.length - cap][0] + HOUR - now
 }
 
+// previsão em minutos: o ritmo por mensagem e, em envios longos, a cota de pedidos por hora
+export function estimate(store, sizes, now = Date.now()) {
+  const { rate, cap, used } = status(store, now)
+  const free = Math.max(0, Math.floor(0.8 * cap) - used), rest = sizes.slice(free)
+  const pace = list => list.reduce((a, n) => a + Math.max(n / rate, CALL_GAP / MINUTE), 0)
+  return Math.max(1, Math.ceil(pace(sizes.slice(0, free)) + Math.max(pace(rest), rest.length * 60 / cap)))
+}
+export const duration = min => min < 60 ? `${min} ${min === 1 ? 'minuto' : 'minutos'}` : `${Math.floor(min / 60)} h` + (min % 60 ? ` ${min % 60} min` : '')
+
 export const count = (store, n, now = Date.now()) => put(store, 'janela', [...lastHour(store, now), [now, n]])
 
 // envio aceito: registra e, sem pausas, acelera um pouco. Devolve a mudança, se houve

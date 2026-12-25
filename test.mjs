@@ -338,3 +338,22 @@ test('aviso de demora não dispara durante a pausa pedida pelo Telegram', async 
   assert.ok(!ev.some(e => e.e === 'lento'))
   assert.equal(ev.find(e => e.e === 'erro').cod, 'FLOOD_WAIT_N')
 })
+
+test('Sessão 97: previsão respeita a cota por hora e espera do Telegram vira português', async () => {
+  const store = mem()
+  assert.equal(ritmo.estimate(store, [100, 100]), 7)
+  assert.ok(ritmo.estimate(store, Array(2086).fill(1)) >= 85) // pela velocidade seriam 70
+  assert.equal(ritmo.duration(1), '1 minuto')
+  assert.equal(ritmo.duration(443), '7 h 23 min')
+  const tg = { async *iterHistory() { throw Object.assign(Error('x'), { text: 'FLOOD_WAIT_%d', seconds: 1185 }) } }
+  await assert.rejects(copy({ tg, store, key: '1>2>anon', stop: () => false, sleep: async () => {} }), /esperar 20 minutos/)
+})
+
+test('Sessão 97: pausa longa ganha folga antes de tentar de novo', async () => {
+  let clock = 1e12, first = true
+  const times = [], tg = { async *iterHistory() { yield m(1) }, async forwardMessagesById() { times.push(clock); if (first) { first = false; throw Object.assign(Error('x'), { text: 'FLOOD_WAIT_%d', seconds: 1185, code: 420 }) } } }
+  const real = Date.now
+  Date.now = () => clock
+  try { await copy({ tg, store: mem(), key: '1>2>anon', stop: () => false, now: () => clock, sleep: async ms => { clock += ms } }) } finally { Date.now = real }
+  assert.ok((times[1] - times[0]) / 1000 >= 1185 + 290, String(times))
+})
