@@ -39,8 +39,10 @@ dialog::backdrop{background:#0008}dialog p{overflow-wrap:anywhere}
 #menu [aria-checked=true]::before{visibility:visible}
 #rest{position:fixed;inset:0;z-index:9;width:100%;height:100%;margin:0;border:0;border-radius:0;background:#000;color:#777;display:flex;flex-direction:column;justify-content:center;gap:1rem;padding:2rem;text-align:center}
 #away{font-size:.9rem;margin:.4rem 0;border-left:4px solid var(--accent);padding-left:.5rem}
+.speed{margin:.3rem 0}.speed b{font-size:2.4rem;font-variant-numeric:tabular-nums;color:var(--accent);margin-right:.3rem}#rsit{margin:.2rem 0 .5rem}#pace small{display:block;opacity:.8}
+#ruse{-webkit-appearance:none;appearance:none;height:.5rem;border:0;border-radius:1rem;overflow:hidden;background:var(--line)}#ruse::-webkit-progress-bar{background:var(--line)}#ruse::-webkit-progress-value{background:var(--accent)}#ruse::-moz-progress-bar{background:var(--accent)}
 </style>
-<h1>TG Copy 17</h1>
+<h1>TG Copy 18</h1>
 <form id="login"><label for="pass">Senha do cofre (12 ou mais caracteres)</label><input id="pass" type="password" autocomplete="current-password"><button class="primary">Abrir</button></form>
 <form id="ask" hidden><label id="q" for="ans"></label><p id="help"></p><input id="ans" autocomplete="off"><button class="primary">OK</button></form>
 <main id="app" hidden>
@@ -58,6 +60,7 @@ dialog::backdrop{background:#0008}dialog p{overflow-wrap:anywhere}
 <button id="dim" type="button" hidden>Escurecer a tela (poupa bateria)</button>
 <button id="stop" class="danger" hidden>Parar cópia</button>
 <p id="away" hidden></p>
+<div class="box" id="pace"><h2>Velocidade automática</h2><p class="speed"><b id="rnum"></b> mensagens por minuto</p><p id="rsit"></p><progress id="ruse" aria-label="Remessas na última hora"></progress><small id="rtext"></small></div>
 </section>
 <section id="groups-tab" hidden>
 <p>Destinos no mesmo grupo não recebem a mesma foto ou arquivo duas vezes, se enviados do mesmo jeito. Textos podem se repetir.</p>
@@ -71,7 +74,7 @@ dialog::backdrop{background:#0008}dialog p{overflow-wrap:anywhere}
 <div id="routes"></div>
 <div class="box"><h2>Levar para outro aparelho</h2><button id="export">Baixar cópia do histórico</button><label class="file">Importar histórico<input id="import" type="file" accept=".json,application/json"></label></div><div class="box"><h2>Registro de envio (para ajustes)</h2><p>Só tempos, quantidades, tipos de conteúdo e códigos do Telegram, sem data ou horário. Não tem nomes, números de chat, telefone nem textos.</p><button id="exportlog">Baixar registro de envio</button><button id="clearlog">Apagar registro de envio</button></div>
 </section>
-<details><summary>Ajuda</summary><p><b>Copiar:</b> escolha origem, método e destino. <b>Parar</b> é seguro. <b>Grupos:</b> destinos do mesmo grupo não repetem fotos e arquivos. <b>Histórico:</b> o que o app lembra de ter enviado; apagar pode causar repetições.</p><p>As pausas entre envios protegem sua conta.</p></details>
+<details><summary>Ajuda</summary><p><b>Copiar:</b> escolha origem, método e destino. <b>Parar</b> é seguro. <b>Grupos:</b> destinos do mesmo grupo não repetem fotos e arquivos. <b>Histórico:</b> o que o app lembra de ter enviado; apagar pode causar repetições.</p><p><b>Velocidade:</b> não precisa configurar. O app acelera devagar quando está tudo bem, recua quando o Telegram pede pausa e lembra disso nas próximas cópias.</p></details>
 <button id="lock">Bloquear</button>
 <button id="wipe" class="link">Sair deste aparelho</button>
 </main>

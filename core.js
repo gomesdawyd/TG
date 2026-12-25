@@ -1,4 +1,5 @@
 // Lógica sem tela: cofre, histórico e cópia. Testada em test.mjs.
+import * as ritmo from './ritmo.js'
 const te = new TextEncoder()
 const b64 = u => btoa(String.fromCharCode(...new Uint8Array(u)))
 const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0))
@@ -122,6 +123,7 @@ export function merge(store, text) {
   const extra = data.groups ?? []
   if (!Array.isArray(extra) || !extra.every(g => typeof g?.name === 'string' && g.name.trim() && Array.isArray(g.ids) && g.ids.every(Number.isSafeInteger))) throw Error('Arquivo inválido')
   save(store, h)
+  ritmo.adopt(store, data.ritmo)
   // o que já está agrupado neste aparelho prevalece
   for (const { name, ids } of extra) {
     let g = groups(store).find(x => x.name.toLocaleLowerCase() === name.trim().toLocaleLowerCase())
@@ -130,7 +132,7 @@ export function merge(store, text) {
   }
   return incoming.length
 }
-export const dump = store => JSON.stringify({ tgcopy: 1, hist: load(store), groups: groups(store) })
+export const dump = store => JSON.stringify({ tgcopy: 1, hist: load(store), groups: groups(store), ritmo: ritmo.state(store) })
 
 // pontos de retomada da versão anterior (só o último ID, sem contagem)
 export const legacyKey = async (from, to) => 'cp:' + b64(await crypto.subtle.digest('SHA-256', te.encode(from + ':' + to)))
@@ -207,48 +209,13 @@ async function rebuild({ tg, from, to, ids, how, randomId }) {
 // erros que atingem só uma mensagem: ela vira pendência e o resto continua
 const ITEM_ERROR = /MESSAGE_ID_INVALID|MSG_ID_INVALID|MEDIA_EMPTY|MEDIA_INVALID|MEDIA_FILE_INVALID|GROUPED_MEDIA_INVALID|QUIZ_ANSWER_MISSING|BROADCAST_PUBLIC_VOTERS_FORBIDDEN|CHAT_SEND_\w+_FORBIDDEN|PAYMENT_UNSUPPORTED|MEDIA_CAPTION_TOO_LONG|MESSAGE_TOO_LONG/
 const DAY = 86400000
-// ritmo do programa do terminal: 1,5 a 3 s por mensagem enviada, inclusive em lote
-export const PACE = [1500, 3000]
-// Sessão 89: ritmo adaptativo. Parte do ritmo acima (o piso de segurança) e só acelera,
-// em 4 degraus, a cada 100 mensagens enviadas SEM nenhuma pausa do Telegram, até
-// PACE_FAST (cerca de +50%: ~36 por minuto). Qualquer pausa volta ao piso e trava a
-// aceleração por 30 min. Teto escolhido porque o histórico do terminal (v115.0) mostrou
-// FloodWait médio de 22,7 min com ~100 msgs/min; o sustentado seguro observado ali é ~20-30/min.
-export const PACE_FAST = [750, 1500]
-// Sessão 92: degraus. Até o 4 já validado com 4.157 envios sem pausa; 5 e 6 são sondagem (~47 e ~53/min),
-// bem abaixo dos ~100/min que causaram FloodWait no terminal.
-const LADDER = [PACE, [1375, 2750], [1250, 2500], [1125, 2250], [1000, 2000], [850, 1700], PACE_FAST]
-const CALM_MS = 30 * 60000, CAP_MS = 7 * DAY
-const need = lvl => lvl < 4 ? 100 : 500
-// Sessão 95: o intervalo passou a contar do INÍCIO do envio, o que aumenta o ritmo real.
-// Degrau guardado pela contagem antiga (sem r: 2) recomeça no máximo no 3 e sobe de novo.
-export const speedOf = store => {
-  try {
-    const s = JSON.parse(store.getItem('speed'))
-    if (s && Number.isFinite(s.lvl)) {
-      const same = s.r === 2
-      return { lvl: Math.min(same ? LADDER.length - 1 : 3, Math.max(0, s.lvl)), ok: same && s.ok || 0, calm: s.calm || 0, cap: s.cap ?? LADDER.length - 1, capUntil: s.capUntil || 0, r: 2 }
-    }
-  } catch {}
-  return { lvl: 0, ok: 0, calm: 0, cap: LADDER.length - 1, capUntil: 0, r: 2 }
-}
-export const paceNow = store => LADDER[speedOf(store).lvl]
-export const speedUp = (store, n, now = Date.now) => {
-  const s = speedOf(store), t = now()
-  if (t < s.calm) return
-  const top = t < s.capUntil ? s.cap : LADDER.length - 1
-  s.ok += n
-  while (s.lvl < top && s.ok >= need(s.lvl)) { s.ok -= need(s.lvl); s.lvl++ }
-  if (s.lvl >= top) s.ok = 0
-  store.setItem('speed', JSON.stringify(s))
-}
 // Sessão 90: registro de ritmo para ajuste futuro, BAIXADO pela pessoa. Só números e códigos
 // de erro do Telegram: nunca nomes, IDs de chat, telefone, textos de mensagem ou chaves.
-export const BUILD = 17
+export const BUILD = 18
 const LOG_MAX = 5000
 // Sessão 93: lista fechada. Campo ou valor fora dela não é gravado nem exportado.
-const NUM = 't v total lvl n ms gap lo hi s rec15 http enviadas repetidas recusadas pendentes lidas leitura dur tentativa texto foto arquivo enquete outro'.split(' ')
-const TEXT = { e: /^(inicio|envio|erro|repetir|lento|parada|fim|falha|pausa|oculto|visivel|offline|online)$/, cod: /^[A-Z][A-Z0-9_%]{1,60}$/, met: /^(remontado|encaminhar)$/, etapa: /^(leitura|envio)$/, tipo: /^(texto|foto|arquivo|enquete|outro)$/ }
+const NUM = 't v total lvl n ms gap lo hi s rec15 http enviadas repetidas recusadas pendentes lidas leitura dur tentativa texto foto arquivo enquete outro velocidade teto cota hora de para espera'.split(' ')
+const TEXT = { e: /^(inicio|envio|erro|repetir|lento|parada|fim|falha|pausa|ajuste|oculto|visivel|offline|online)$/, motivo: /^(subiu|pausa)$/, cod: /^[A-Z][A-Z0-9_%]{1,60}$/, met: /^(remontado|encaminhar)$/, etapa: /^(leitura|envio)$/, tipo: /^(texto|foto|arquivo|enquete|outro)$/ }
 const clean = ev => Object.fromEntries(Object.entries(ev ?? {}).filter(([k, v]) =>
   NUM.includes(k) ? Number.isFinite(v) : k === 'movel' ? typeof v === 'boolean' : k === 'modo' ? Object.hasOwn(METHODS, v) : Object.hasOwn(TEXT, k) && TEXT[k].test(v)))
 const kind = raw => ({ messageMediaPhoto: 'foto', messageMediaDocument: 'arquivo', messageMediaPoll: 'enquete', messageMediaWebPage: 'texto', messageMediaEmpty: 'texto' })[raw.media?._] ?? (raw.media ? 'outro' : 'texto')
@@ -266,13 +233,12 @@ export const dumpLog = store => {
   ev = ev.map(clean)
   const t0 = ev[0]?.t ?? 0 // tempo relativo: não revela data nem horário de uso
   ev = ev.map(x => ({ ...x, t: x.t - t0 }))
-  return JSON.stringify({ tgcopy_registro: 2, versao: BUILD, aviso: 'Sem nomes, IDs, telefone ou textos. t = segundos desde o primeiro evento; n = mensagens; ms = duração da chamada; lvl = degrau do ritmo (0-6); lo/hi = faixa de espera por mensagem em ms.', piso: PACE, teto: PACE_FAST, eventos: ev })
+  return JSON.stringify({ tgcopy_registro: 2, versao: BUILD, aviso: 'Sem nomes, IDs, telefone ou textos. t = segundos desde o primeiro evento; n = mensagens; ms = duração da chamada; velocidade = mensagens por minuto; cota = pedidos por hora; hora = pedidos na última hora; espera em ms.', aprendido: ritmo.status(store), eventos: ev })
 }
-// após uma pausa do Telegram: volta ao piso e, por 7 dias, não retorna ao degrau em que ela ocorreu
-export const speedReset = (store, now = Date.now) => {
-  const s = speedOf(store), t = now(), old = t < s.capUntil ? s.cap : LADDER.length - 1
-  const hit = s.lvl > 0
-  store.setItem('speed', JSON.stringify({ lvl: 0, ok: 0, calm: t + CALM_MS, cap: hit ? Math.min(old, s.lvl - 1) : old, capUntil: hit ? t + CAP_MS : s.capUntil, r: 2 }))
+// pausa do Telegram: o ritmo aprende e a mudança vai para o registro
+function slowDown(store, seconds, now, severe = false) {
+  const change = ritmo.flood(store, seconds, now(), severe)
+  if (change) logEvent(store, { e: 'ajuste', motivo: 'pausa', ...change, s: seconds }, now)
 }
 // Sessão 94: a mtcute espera sozinha as pausas curtas; aqui o app fica sabendo delas
 export function noteRpc(store, method, message, now = Date.now) {
@@ -280,7 +246,7 @@ export function noteRpc(store, method, message, now = Date.now) {
   if (!wait) return
   const sending = /^messages\.(send|forward)/.test(method)
   logEvent(store, { e: 'pausa', etapa: sending ? 'envio' : 'leitura', s: Number(wait[1]) }, now)
-  if (sending) speedReset(store, now)
+  if (sending) slowDown(store, Number(wait[1]), now)
 }
 const PLAIN = {
   CHAT_WRITE_FORBIDDEN: 'Você não pode escrever no destino',
@@ -299,7 +265,7 @@ export async function copy({ tg, from, to, method = 'anon', key, store, startAft
   if (cool > 0) throw Error(`Muitas pausas seguidas neste destino. Volte em ${Math.ceil(cool / 60000)} min`)
   const rec = load(store)[key] ?? { last: 0, count: 0, pend: [] }
   const after = Math.max(rec.last, startAfter), msgs = [], media = new Map()
-  const fail = step => e => { const why = e.text || e.message; logEvent(store, { e: 'falha', etapa: step.includes('ler') ? 'leitura' : 'envio', cod: safeCode(String(why).replace(/\d+/g, 'N')) }, now); throw Error(`${step}: ${PLAIN[why] ?? why}`) }
+  const fail = step => e => { const why = e.text || e.message; logEvent(store, { e: 'falha', etapa: step.includes('ler') ? 'leitura' : 'envio', cod: safeCode(String(why).replace(/%d|\d+/g, 'N')) }, now); throw Error(`${step}: ${PLAIN[why] ?? why}`) }
   let status = 'Aguardando'
   const clock = ms => `${Math.floor(ms / 60000)}:${String(Math.ceil(ms / 1000) % 60).padStart(2, '0')}`
   // pausas longas mostram contagem regressiva, para não parecer travado
@@ -373,9 +339,11 @@ export async function copy({ tg, from, to, method = 'anon', key, store, startAft
   const counts = {}
   for (const m of msgs) counts[kinds.get(m.id)] = (counts[kinds.get(m.id)] ?? 0) + 1
   const began = now(), dur = () => Math.round((now() - began) / 1000)
-  logEvent(store, { e: 'inicio', v: BUILD, modo: method, total, lidas: msgs.length, pendentes: rec.pend.flat().length, leitura, lvl: speedOf(store).lvl, movel: globalThis.navigator?.userAgentData?.mobile, ...counts }, now)
+  logEvent(store, { e: 'inicio', v: BUILD, modo: method, total, lidas: msgs.length, pendentes: rec.pend.flat().length, leitura, velocidade: ritmo.status(store, now()).rate, movel: globalThis.navigator?.userAgentData?.mobile, ...counts }, now)
   // devolve os IDs que de fato saíram, ou null se foi parado
   const send = async ids => {
+    const full = ritmo.room(store, now())
+    if (full > 0) { status = 'Limite por hora que o app aprendeu foi atingido'; await pause(full) }
     // vale também entre uma cópia e a seguinte
     await pause(Number(store.getItem('next') || 0) - now())
     if (stop()) return null
@@ -389,7 +357,8 @@ export async function copy({ tg, from, to, method = 'anon', key, store, startAft
       // só avisa: repetir um envio sem resposta poderia duplicar
       const slow = setTimeout(() => logEvent(store, { e: 'lento', n: ids.length }, now) ?? log('O Telegram não responde há 30 s. Mantenha o app aberto e a tela ligada.'), 30000)
       try {
-        await steps[n]()
+        // o aviso vale só enquanto o pedido está no ar, não durante uma pausa pedida depois
+        try { await steps[n]() } finally { clearTimeout(slow) }
         n++
       } catch (e) {
         const why = e.text || e.message
@@ -397,8 +366,8 @@ export async function copy({ tg, from, to, method = 'anon', key, store, startAft
         if (why === 'RANDOM_ID_DUPLICATE') { n++; continue }
         // falha passageira do servidor: tenta de novo, cada vez mais devagar
         if ((e.code === 500 || e.code === -503) && ++tries < 5) { logEvent(store, { e: 'repetir', http: e.code, tentativa: tries }, now); await pause(3000 * 2 ** tries); continue }
-        logEvent(store, { e: 'erro', tipo: kinds.get(ids[0]), cod: safeCode(why.replace(/\d+/g, 'N')), s: e.seconds ?? null, lvl: speedOf(store).lvl, n: ids.length, rec15: floods.filter(x => now() - x < 900000).length, http: e.code ?? null }, now)
-        if (e.seconds && !/SLOWMODE/.test(why) || /PEER_FLOOD/.test(why)) speedReset(store, now)
+        logEvent(store, { e: 'erro', tipo: kinds.get(ids[0]), cod: safeCode(why.replace(/%d|\d+/g, 'N')), s: e.seconds ?? null, velocidade: ritmo.status(store, now()).rate, n: ids.length, rec15: floods.filter(x => now() - x < 900000).length, http: e.code ?? null }, now)
+        if (e.seconds && !/SLOWMODE/.test(why) || /PEER_FLOOD/.test(why)) slowDown(store, e.seconds || DAY / 1000, now, /PEER_FLOOD/.test(why))
         const severe = /PEER_FLOOD/.test(why) || e.seconds > 3600
         if (severe) store.setItem('quarantine', now() + DAY)
         if (severe || !e.seconds) throw e
@@ -410,16 +379,19 @@ export async function copy({ tg, from, to, method = 'anon', key, store, startAft
         status = 'O Telegram pediu uma pausa'
         const wait = (e.seconds + 2 + Math.random() * 3) * 1000
         await (n ? sleep(wait) : pause(wait))
-      } finally { clearTimeout(slow) }
+      }
     }
     const gap = lastSend ? Math.round((t0 - lastSend) / 1000) : null
     lastSend = now()
-    speedUp(store, sent.length, now)
-    const [lo, hi] = paceNow(store)
-    logEvent(store, { e: 'envio', tipo: kinds.get(sent[0]), n: sent.length, ms: now() - t0, gap, lvl: speedOf(store).lvl, lo: Math.round(lo), hi: Math.round(hi), met: how.rebuild ? 'remontado' : 'encaminhar' }, now)
+    // cada pedido conta na cota da hora
+    for (let i = 1; i < steps.length; i++) ritmo.count(store, 0, now())
+    const change = ritmo.ok(store, sent.length, now())
+    if (change) logEvent(store, { e: 'ajuste', motivo: 'subiu', ...change }, now)
+    const { rate, cap, used } = ritmo.status(store, now()), espera = Math.round(ritmo.interval(store, sent.length, now()))
+    logEvent(store, { e: 'envio', tipo: kinds.get(sent[0]), n: sent.length, ms: now() - t0, gap, velocidade: rate, cota: cap, hora: used, espera, met: how.rebuild ? 'remontado' : 'encaminhar' }, now)
     // o intervalo conta do início do envio: o tempo da própria chamada não é esperado duas vezes.
     // Se a chamada demorou (espera automática, rede ruim, app suspenso), conta do fim.
-    store.setItem('next', (now() - t0 < 3000 ? t0 : now()) + sent.length * (lo + Math.random() * (hi - lo)))
+    store.setItem('next', (now() - t0 < 3000 ? t0 : now()) + espera)
     return sent
   }
   let done = 0, refused = 0, dups = 0, quiz = 0
@@ -442,8 +414,8 @@ export async function copy({ tg, from, to, method = 'anon', key, store, startAft
       if (!ITEM_ERROR.test(e.text || e.message)) fail('Ao enviar ao destino')(e)
       if (batch.length > 1) { queue.unshift(...whole.map(u => [u])); await pause(3000); continue }
       // Sessão 91: um pedido recusado também conta no ritmo, para não disparar em rajada
-      const [lo, hi] = paceNow(store)
-      store.setItem('next', now() + lo + Math.random() * (hi - lo))
+      ritmo.count(store, 0, now())
+      store.setItem('next', now() + ritmo.interval(store, 1, now()))
       if (/QUIZ_ANSWER_MISSING/.test(e.text || e.message)) quiz += batch.flat().length
       commit(batch, false)
       keep()

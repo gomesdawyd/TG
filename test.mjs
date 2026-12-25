@@ -1,4 +1,5 @@
 import { test } from 'node:test'
+import * as ritmo from './ritmo.js'
 import assert from 'node:assert/strict'
 import { seal, unseal, batches, copy, entries, matching, remove, merge, dump, adoptLegacy, legacyKey, groups, addGroup, setGroup, DEFAULTS, keyOf, fit, METHODS } from './core.js'
 
@@ -189,31 +190,6 @@ test('pendência apagada na origem é esquecida', async () => {
   assert.deepEqual([sent, e.pend, e.count], [[1], [], 1])
 })
 
-test('ritmo adaptativo: acelera sem pausas, volta ao piso e trava após FloodWait', async () => {
-  const { speedUp, speedReset, paceNow, PACE, PACE_FAST } = await import('./core.js')
-  const store = mem(); let t = 0; const now = () => t
-  assert.deepEqual(paceNow(store), PACE)
-  for (let i = 0; i < 4; i++) speedUp(store, 100, now)
-  assert.deepEqual(paceNow(store), [1000, 2000])
-  speedUp(store, 499, now); assert.deepEqual(paceNow(store), [1000, 2000])
-  speedUp(store, 501, now); assert.deepEqual(paceNow(store), PACE_FAST)
-  speedReset(store, now); assert.deepEqual(paceNow(store), PACE)
-  speedUp(store, 1000, now); assert.deepEqual(paceNow(store), PACE)
-  t = 31 * 60000; speedUp(store, 200, now)
-  assert.ok(paceNow(store)[0] < PACE[0] && paceNow(store)[0] > PACE_FAST[0])
-  store.setItem('speed', 'lixo'); assert.deepEqual(paceNow(store), PACE)
-})
-test('cópia: FloodWait zera o ritmo acelerado', async () => {
-  const { speedUp } = await import('./core.js')
-  const store = mem(), now = () => Date.now()
-  for (let i = 0; i < 3; i++) speedUp(store, 100, now)
-  let flood = true
-  const tg = { async *iterHistory() { yield m(2); yield m(1) },
-    async forwardMessagesById() { if (flood) { flood = false; throw Object.assign(Error('x'), { seconds: 1, text: 'FLOOD_WAIT_1' }) } } }
-  await copy({ tg, store, key: '1>2>anon', stop: () => false, sleep: async () => {} })
-  assert.equal(JSON.parse(store.getItem('speed')).lvl, 0)
-})
-
 test('registro de envio: só números e códigos, sem dados privados, baixável', async () => {
   const { dumpLog } = await import('./core.js')
   const store = mem(); let calls = 0
@@ -222,7 +198,7 @@ test('registro de envio: só números e códigos, sem dados privados, baixável'
   await copy({ tg, store, key: '111>222>anon', stop: () => false, sleep: async () => {}, from: 'SEGREDO-FROM', to: 'SEGREDO-TO' })
   const out = dumpLog(store), d = JSON.parse(out)
   const ev = d.eventos.map(x => x.e)
-  assert.deepEqual(ev, ['inicio', 'erro', 'envio', 'fim'])
+  assert.deepEqual(ev, ['inicio', 'erro', 'ajuste', 'envio', 'fim'])
   assert.equal(d.eventos[1].cod, 'FLOOD_WAIT_N'); assert.equal(d.eventos[1].s, 7)
   for (const bad of ['111', '222', 'Maria', 'SEGREDO']) assert.ok(!out.includes(bad), bad)
   const t2 = mem(); await assert.rejects(copy({ tg: { async *iterHistory() { yield m(1) }, async forwardMessagesById() { throw Error('Chat do João') } }, store: t2, key: '1>2>anon', stop: () => false, sleep: async () => {} }))
@@ -240,15 +216,6 @@ test('Sessão 91: recusa respeita o ritmo e quiz é explicado', async () => {
   assert.match(screen, /Quizzes \(2\)/)
 })
 
-test('Sessão 92: pausa no degrau máximo limita o teto por 7 dias', async () => {
-  const { speedUp, speedReset, paceNow, PACE_FAST } = await import('./core.js')
-  const store = mem(); let t = 0; const now = () => t
-  speedUp(store, 5000, now); speedReset(store, now)
-  t = 3600000; speedReset(store, now) // segunda pausa já no piso não rebaixa o teto
-  t += 3600000; speedUp(store, 5000, now); assert.deepEqual(paceNow(store), [850, 1700])
-  t += 8 * 86400000; speedUp(store, 500, now); assert.deepEqual(paceNow(store), PACE_FAST)
-})
-
 test('Sessão 93: registro só aceita campos permitidos, com tempo relativo', async () => {
   const { logEvent, dumpLog, BUILD } = await import('./core.js')
   const { readFileSync } = await import('node:fs')
@@ -260,13 +227,12 @@ test('Sessão 93: registro só aceita campos permitidos, com tempo relativo', as
 })
 
 test('Sessão 94: pausa curta escondida é vista; falta de espaço não perde o histórico', async () => {
-  const { noteRpc, speedUp, speedOf, dumpLog, remove } = await import('./core.js')
+  const { noteRpc, dumpLog, remove } = await import('./core.js')
   const store = mem()
-  speedUp(store, 400)
-  noteRpc(store, 'messages.getHistory', 'FLOOD_WAIT_5'); assert.equal(speedOf(store).lvl, 4)
-  noteRpc(store, 'messages.sendMedia', undefined); assert.equal(speedOf(store).lvl, 4)
-  noteRpc(store, 'messages.sendMedia', 'FLOOD_WAIT_5'); assert.equal(speedOf(store).lvl, 0)
-  assert.deepEqual(JSON.parse(dumpLog(store)).eventos.map(e => e.etapa), ['leitura', 'envio'])
+  noteRpc(store, 'messages.getHistory', 'FLOOD_WAIT_5'); assert.equal(ritmo.status(store).rate, 30)
+  noteRpc(store, 'messages.sendMedia', undefined); assert.equal(ritmo.status(store).rate, 30)
+  noteRpc(store, 'messages.sendMedia', 'FLOOD_WAIT_5'); assert.equal(ritmo.status(store).rate, 26)
+  assert.deepEqual(JSON.parse(dumpLog(store)).eventos.map(e => e.etapa).filter(Boolean), ['leitura', 'envio'])
   const set = store.setItem, gone = []
   store.removeItem = k => gone.push(k)
   store.setItem = (k, v) => { if (k === 'hist' && !gone.includes('ratelog')) throw Error('quota'); set(k, v) }
@@ -284,14 +250,6 @@ test('Sessão 95: intervalo conta do início do envio; chamada demorada conta do
   const near = (v, lo, hi) => assert.ok(v >= lo && v <= hi, String(v))
   near(await run(400), 2500, 4000)     // início (1000) + 1,5 a 3 s
   near(await run(20000), 22500, 24000) // fim (21000) + 1,5 a 3 s
-})
-test('Sessão 95: degrau guardado pela contagem antiga volta no máximo ao 3', async () => {
-  const { speedOf, speedUp } = await import('./core.js')
-  const store = mem()
-  store.setItem('speed', JSON.stringify({ lvl: 4, ok: 400, calm: 0, cap: 6, capUntil: 0 }))
-  assert.deepEqual([speedOf(store).lvl, speedOf(store).ok], [3, 0])
-  speedUp(store, 100); speedUp(store, 7)
-  assert.deepEqual([speedOf(store).lvl, speedOf(store).ok], [4, 7])
 })
 test('Sessão 95: quiz pendente sem resposta não é pedido de novo; respondido vai', async () => {
   const store = mem(), sent = []
@@ -312,4 +270,71 @@ test('Sessão 95: quiz pendente sem resposta não é pedido de novo; respondido 
   results = [{ option: 0, chosen: true, correct: true }]
   await copy(base(tg, store))
   assert.deepEqual([sent, entries(store)[0].pend, entries(store)[0].count], [[[2]], [], 3])
+})
+
+// relógio de mentira: simula envios seguidos, um por pedido
+const sim = (store, calls, gap, t0, n = 1) => { for (let i = 0; i < calls; i++) ritmo.ok(store, n, t0 + i * gap); return t0 + calls * gap }
+
+test('ritmo: começa moderado, sobe sozinho e nunca passa do máximo', () => {
+  const store = mem()
+  assert.equal(ritmo.status(store, 0).rate, ritmo.START)
+  sim(store, 150, 2000, 1e12)
+  assert.equal(ritmo.status(store, 1e12 + 300000).rate, 33)
+  sim(store, 300, 1, 2e12, 10)
+  assert.equal(ritmo.status(store, 2e12 + 400).rate, ritmo.MAX)
+})
+test('ritmo: aprende com a pausa, conta o episódio uma vez e relaxa depois de 7 dias', () => {
+  const store = mem(); let t = 1e12
+  sim(store, 300, 1, t, 10)
+  t = sim(store, 1200, 1800, t + 1000)
+  const before = ritmo.status(store, t)
+  ritmo.flood(store, 1185, t)
+  const a = ritmo.status(store, t)
+  assert.ok(a.rate <= before.rate * 0.6 && a.top < before.rate && a.cap < before.used, JSON.stringify([before, a]))
+  // o mesmo aviso de novo e as esperas curtas que sobram não castigam outra vez
+  for (const [s, after] of [[1185, 0], [65, 1210000], [57, 1300000]]) assert.equal(ritmo.flood(store, s, t + after), null)
+  assert.equal(ritmo.status(store, t).hits, 1)
+  // sem pausas, sobe só até o teto aprendido
+  sim(store, 400, 1, t + 2 * 3600000, 10)
+  assert.equal(ritmo.status(store, t + 3 * 3600000).rate, a.top)
+  assert.ok(ritmo.status(store, t + 20 * 86400000).top > a.top)
+})
+test('ritmo: cota da hora espalha os envios e depois espera abrir vaga', () => {
+  const store = mem(), t = 1e12
+  ritmo.state(store, t)
+  store.setItem('janela', JSON.stringify(Array.from({ length: 1000 }, (_, i) => [t - 1000000 + i, 1])))
+  assert.equal(ritmo.status(store, t).mode, 'poupando')
+  assert.ok(ritmo.interval(store, 1, t, 0.5) >= 3000)
+  store.setItem('janela', JSON.stringify(Array.from({ length: ritmo.CAP_START }, (_, i) => [t - 1200000 + i, 1])))
+  assert.equal(ritmo.room(store, t), 2400000)
+})
+test('ritmo: primeiro uso aprende com o registro que já existe; lixo não quebra', () => {
+  const now = 1e12, store = mem(), events = []
+  for (let i = 0; i < 1500; i++) events.push({ t: now / 1000 - 1800 + i * 1.1, e: 'envio', n: 1 })
+  events.push({ t: now / 1000 - 100, e: 'pausa', etapa: 'envio', s: 1185 })
+  events.push({ t: now / 1000 - 100, e: 'erro', http: 420, cod: 'OUTRO', s: 1185 }) // o mesmo aviso, registrado duas vezes
+  store.setItem('ratelog', JSON.stringify(events))
+  const s = ritmo.status(store, now)
+  assert.ok(s.hits === 1 && s.top < 50 && s.rate < 35 && s.cap <= 1125, JSON.stringify(s))
+  for (const bad of ['lixo', '{}', '{"rate":999}']) {
+    const b = mem(); b.setItem('ritmo', bad); b.setItem('janela', bad); b.setItem('ratelog', bad)
+    assert.equal(ritmo.status(b, now).rate, ritmo.START)
+  }
+})
+test('ritmo: o que foi aprendido vai junto do histórico e vale o mais cauteloso', () => {
+  const a = mem(), b = mem()
+  ritmo.flood(a, 1000)
+  merge(b, dump(a))
+  assert.equal(ritmo.status(b).top, ritmo.status(a).top)
+  merge(a, dump(mem()))
+  assert.ok(ritmo.status(a).top < ritmo.MAX)
+})
+test('aviso de demora não dispara durante a pausa pedida pelo Telegram', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const store = mem(); let first = true
+  const tg = { ...fake([1], []), async forwardMessagesById() { if (first) { first = false; throw Object.assign(Error('x'), { seconds: 100, text: 'FLOOD_WAIT_%d' }) } } }
+  await copy(base(tg, store, { sleep: async () => { t.mock.timers.tick(40000) } }))
+  const ev = JSON.parse(store.getItem('ratelog'))
+  assert.ok(!ev.some(e => e.e === 'lento'))
+  assert.equal(ev.find(e => e.e === 'erro').cod, 'FLOOD_WAIT_N')
 })

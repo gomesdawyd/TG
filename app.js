@@ -1,8 +1,26 @@
-import { paceNow, noteRpc, logEvent, dumpLog, DEFAULTS, keyOf, fit, seal, unseal, copy, METHODS, hkey, entries, matching, remove, merge, dump, legacyKey, adoptLegacy, groups, groupOf, addGroup, removeGroup, setGroup } from './core.js'
+import * as ritmo from './ritmo.js'
+import { noteRpc, logEvent, dumpLog, DEFAULTS, keyOf, fit, seal, unseal, copy, METHODS, hkey, entries, matching, remove, merge, dump, legacyKey, adoptLegacy, groups, groupOf, addGroup, removeGroup, setGroup } from './core.js'
 
 const $ = id => document.getElementById(id)
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n }
-const log = t => { $('log').textContent = t; $('reststatus').textContent = t }
+const log = t => { $('log').textContent = t; $('reststatus').textContent = t; drawPace() }
+const MODES = {
+  subindo: 'Acelerando aos poucos, enquanto o Telegram não reclamar.',
+  teto: 'No máximo seguro que o app aprendeu.',
+  recuperando: 'Indo com calma: o Telegram pediu uma pausa há pouco.',
+  poupando: 'Desacelerando para não estourar o limite desta hora.',
+  cheio: 'Limite desta hora atingido. A cópia continua sozinha.',
+}
+// cartão “Velocidade automática”
+function drawPace() {
+  if ($('app').hidden) return
+  const s = ritmo.status(localStorage)
+  $('rnum').textContent = s.rate
+  $('rsit').textContent = MODES[s.mode]
+  $('ruse').max = s.cap
+  $('ruse').value = Math.min(s.used, s.cap)
+  $('rtext').textContent = `Nesta hora: ${s.used.toLocaleString('pt-BR')} de ${s.cap.toLocaleString('pt-BR')} remessas (um lote ou álbum conta como uma). Máximo atual: ${s.top} mensagens por minuto.` + (s.hits ? ` Pausas com que o app já aprendeu: ${s.hits}.` : '')
+}
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 let tg, busy, stopped
 const peers = new Map() // id -> { peer, name, read, write }
@@ -115,6 +133,7 @@ function summary() {
 
 function render() {
   summary()
+  drawPace()
   renderGroups()
   const all = entries(localStorage)
   const chats = [...new Set(all.flatMap(e => [e.from, e.to]))]
@@ -299,7 +318,7 @@ $('go').onclick = () => run(() => exclusive(async () => {
         title: 'Enviar agora?',
         lines: [`De: ${name(from)}`, `Para: ${name(to)}`, `Como: ${METHODS[method].label}`,
           `${plural(fresh, 'mensagem nova', 'mensagens novas')}` + (pending ? ` e ${plural(pending, 'pendente', 'pendentes')}` : ''),
-          `Tempo estimado: cerca de ${plural(Math.ceil((fresh + pending) * (paceNow(localStorage)[0] + paceNow(localStorage)[1]) / 120000), 'minuto', 'minutos')}, com pausas de segurança. Deixe o app aberto na tela.`],
+          `Tempo estimado: cerca de ${plural(Math.ceil((fresh + pending) / ritmo.status(localStorage).rate), 'minuto', 'minutos')}. A velocidade se ajusta sozinha. Deixe o app aberto na tela.`],
         yes: 'Enviar',
       }) && (localStorage.setItem('job', JSON.stringify({ from, to, method })), log('Enviando…'), $('dim').hidden = false, true),
     })
