@@ -9,10 +9,8 @@ jobs:
     environment: github-pages
     steps:
       - uses: actions/checkout@v4
-      - name: Abrir o pacote, se houver
-        run: if [ -f tgcopy.zip ]; then unzip -oq tgcopy.zip; fi
       - name: Testar
-        run: node --test || { echo "::error::Arquivos incompletos ou de versoes diferentes. Envie o tgcopy.zip mais recente."; exit 1; }
+        run: node --test || { echo "::error::Testes falharam. O site anterior continua no ar."; exit 1; }
       - name: Montar o site
         run: |
           npm install --ignore-scripts --no-save @mtcute/web@0.31.0 esbuild@0.25.0
