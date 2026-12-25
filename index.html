@@ -67,19 +67,32 @@ summary{cursor:pointer;padding:.4rem 0}
 #log{background:var(--soft);border:1px solid var(--line);border-radius:.8rem;padding:.6rem .8rem}
 .speed b{font-size:2.8rem}
 dialog{border-radius:1.2rem;box-shadow:0 12px 40px #0005}
+/* TG Copy 22 */
+.check{display:flex;align-items:center;gap:.5rem;margin:.5rem 0;font-weight:400}.check input{margin:0}#form .check{font-weight:400}
+#kinds{display:grid;grid-template-columns:1fr 1fr;column-gap:.6rem}
+#chosen .row span{font-size:.92rem}
+.chips{display:flex;flex-wrap:wrap;gap:.3rem;margin:.3rem 0}.chips button{width:auto;min-height:2.4rem;border-radius:2rem;background:var(--soft);border-color:transparent}
+#list [aria-pressed=true]{font-weight:700;color:var(--accent)}#list [aria-pressed=true]::before{content:"✓ "}
+#q2,#pclose{flex:none}
+.to{margin:1.2rem 0 .2rem}
 </style>
-<h1>TG Copy 20</h1>
+<h1>TG Copy 22</h1>
 <form id="login"><label for="pass">Senha do cofre (12 ou mais caracteres)</label><input id="pass" type="password" autocomplete="current-password"><button class="primary">Abrir</button></form>
 <form id="ask" hidden><label id="q" for="ans"></label><p id="help"></p><input id="ans" autocomplete="off"><button class="primary">OK</button></form>
 <main id="app" hidden>
 <nav class="tabs" role="tablist"><button id="tab-copy" role="tab">Copiar</button><button id="tab-groups-tab" role="tab">Grupos</button><button id="tab-history" role="tab">Histórico</button></nav>
-<label><input id="hide" type="checkbox">Ocultar nomes dos chats</label>
+<label><input id="hide" type="checkbox">Ocultar nomes (mostrar pede a senha)</label>
 <section id="copy">
 <fieldset id="form">
-<label for="pickfrom">1. De onde (origem)</label><input id="from" type="hidden"><button type="button" id="pickfrom" class="choice"></button>
+<label for="pickfrom">1. De onde (uma ou várias origens)</label><button type="button" id="pickfrom" class="choice"></button><div id="chosen"></div>
 <label for="how">2. Como enviar</label><input id="method" type="hidden" value="anon"><button type="button" id="how" class="bar">Opções de envio<small id="howtext"></small></button>
 <label for="pickto">3. Para onde (destino)</label><input id="to" type="hidden"><button type="button" id="pickto" class="choice"></button>
-<details><summary>Opção avançada</summary><label for="after">Pular mensagens até o nº</label><input id="after" type="number" min="0" inputmode="numeric" placeholder="vazio = não pular"></details>
+<details><summary>Opções avançadas</summary>
+<fieldset><legend>Copiar só estes tipos (nenhum marcado = tudo)</legend><div id="kinds"></div></fieldset>
+<label for="since">Somente mensagens a partir de</label><input id="since" type="date">
+<div id="afterbox"><label for="after">Pular mensagens até o nº</label><input id="after" type="number" min="0" inputmode="numeric" placeholder="vazio = não pular"></div>
+<label class="check"><input id="silent" type="checkbox">Enviar sem som (o destino não é notificado com alerta)</label>
+</details>
 <p id="info"></p>
 <button id="go" class="primary">Revisar e copiar</button>
 </fieldset>
@@ -98,15 +111,16 @@ dialog{border-radius:1.2rem;box-shadow:0 12px 40px #0005}
 <p id="empty">Nada registrado ainda.</p>
 <div id="hchatbox" class="box"><h2>Apagar um chat de todo o histórico</h2><select id="hchat" aria-label="Chat"></select><button id="erasechat" class="danger">Apagar este chat</button></div>
 <div id="routes"></div>
-<div class="box"><h2>Levar para outro aparelho</h2><button id="export">Baixar cópia do histórico</button><label class="file">Importar histórico<input id="import" type="file" accept=".json,application/json"></label></div><div class="box"><h2>Registro de envio (para ajustes)</h2><p>Só tempos, quantidades, tipos de conteúdo e códigos do Telegram, sem data ou horário. Não tem nomes, números de chat, telefone nem textos.</p><button id="exportlog">Baixar registro de envio</button><button id="clearlog">Apagar registro de envio</button></div>
+<div class="box"><h2>Guardar no seu Telegram</h2><p>O histórico, os grupos e a velocidade aprendida vão para as suas Mensagens salvas. Em outro aparelho, entre e toque em Restaurar.</p><button id="cloudsave" class="primary">Guardar nas Mensagens salvas</button><button id="cloudload">Restaurar das Mensagens salvas</button><label class="check"><input id="cloudauto" type="checkbox">Guardar sozinho ao fim de cada cópia</label></div><div class="box"><h2>Levar para outro aparelho</h2><button id="export">Baixar cópia do histórico</button><label class="file">Importar histórico<input id="import" type="file" accept=".json,application/json"></label></div><div class="box"><h2>Registro de envio (para ajustes)</h2><p>Só tempos, quantidades, tipos de conteúdo e códigos do Telegram, sem data ou horário. Não tem nomes, números de chat, telefone nem textos.</p><button id="exportlog">Baixar registro de envio</button><button id="clearlog">Apagar registro de envio</button></div>
 </section>
-<details><summary>Ajuda</summary><p><b>Copiar:</b> escolha origem, método e destino. <b>Parar</b> é seguro. <b>Grupos:</b> destinos do mesmo grupo não repetem fotos e arquivos. <b>Histórico:</b> o que o app lembra de ter enviado; apagar pode causar repetições.</p><p><b>Velocidade:</b> não precisa configurar. O app acelera devagar quando está tudo bem, recua quando o Telegram pede pausa e lembra disso nas próximas cópias.</p></details>
+<details><summary>Ajuda</summary><p><b>Copiar:</b> escolha uma ou várias origens, o jeito de enviar e o destino. <b>Parar</b> é seguro. Para começar de uma mensagem, toque nela no Telegram, copie o link e cole na busca de origem. <b>Grupos:</b> destinos do mesmo grupo não repetem fotos e arquivos. <b>Histórico:</b> o que o app lembra de ter enviado; apagar pode causar repetições.</p><p><b>Velocidade:</b> não precisa configurar. O app acelera devagar quando está tudo bem, recua quando o Telegram pede pausa e lembra disso nas próximas cópias.</p></details>
 <button id="lock">Bloquear</button>
 <button id="wipe" class="link">Sair deste aparelho</button>
 </main>
 <button id="rest" type="button" hidden><span id="reststatus"></span><span>Não bloqueie o celular nem troque de app. Toque para voltar.</span></button>
 <div id="status"><progress id="bar" aria-label="Andamento" hidden></progress><p id="log" role="status"></p></div>
-<dialog id="picker" aria-labelledby="ptitle"><h2 id="ptitle"></h2><input id="q2" type="search" placeholder="Buscar pelo nome" aria-label="Buscar chat"><div id="list"></div><button id="pclose">Fechar</button></dialog>
+<dialog id="unhide" aria-labelledby="utitle"><form id="uform"><h2 id="utitle">Mostrar os nomes</h2><label for="upass">Senha do cofre</label><input id="upass" type="password" autocomplete="off"><p id="uerr" role="alert"></p><button id="uok" class="primary">Mostrar</button><button type="button" id="ucancel">Cancelar</button></form></dialog>
+<dialog id="picker" aria-labelledby="ptitle"><h2 id="ptitle"></h2><input id="q2" type="search" aria-label="Buscar chat"><div id="folders" class="chips"></div><div id="list"></div><button id="pclose">Fechar</button></dialog>
 <dialog id="sheet" aria-label="Opções de envio"><div id="bubble"></div><p id="asnew">Com estas opções, a mensagem é enviada como nova.</p><div id="menu"></div><button id="apply" class="primary">Concluir</button><button id="cancelhow">Cancelar</button></dialog>
 <dialog id="dlg" aria-labelledby="dtitle"><h2 id="dtitle"></h2><div id="dbody"></div><div id="dwordbox"><label for="dword">Digite APAGAR para liberar o botão</label><input id="dword" autocomplete="off" autocapitalize="characters"></div><button id="dno">Cancelar</button><button id="dyes"></button></dialog>
 <script type="module" src="js/app.js"></script>

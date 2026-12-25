@@ -1,5 +1,5 @@
 import * as ritmo from './ritmo.js'
-import { noteRpc, logEvent, dumpLog, DEFAULTS, keyOf, fit, seal, unseal, copy, METHODS, hkey, entries, matching, remove, merge, dump, legacyKey, adoptLegacy, groups, groupOf, addGroup, removeGroup, setGroup } from './core.js'
+import { noteRpc, logEvent, dumpLog, DEFAULTS, keyOf, fit, seal, unseal, copy, METHODS, hkey, entries, matching, remove, merge, dump, legacyKey, adoptLegacy, groups, groupOf, addGroup, removeGroup, setGroup, FILTERS, splitMethod, joinMethod, methodLabel, remembered, parseLink, BACKUP_NAME } from './core.js'
 
 const $ = id => document.getElementById(id)
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n }
@@ -22,14 +22,20 @@ function drawPace() {
   $('rtext').textContent = `Nesta hora: ${s.used.toLocaleString('pt-BR')} de ${s.cap.toLocaleString('pt-BR')} envios (um lote ou álbum conta como um). Máximo atual: ${s.top} mensagens por minuto.` + (s.hits ? ` Pausas com que o app já aprendeu: ${s.hits}.` : '')
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms))
-let tg, busy, stopped
-const peers = new Map() // id -> { peer, name, read, write }
+let tg, busy, stopped, InputMedia, SearchFilters
+const peers = new Map() // id -> { peer, name, read, write, username }
+let froms = [] // origens escolhidas, na ordem em que serão copiadas
+let folders = [] // pastas do Telegram: { title, ids }
+// o que a pessoa mudou nesta tela vale para todas; o resto segue o último jeito de cada caminho
+let setMethod = false, setFilter = false
 
 // nomes vêm sempre por textContent/Option: são texto de terceiros
 const name = id => {
   if ($('hide').checked) return `Chat ••${String(Math.abs(id)).slice(-4)}`
   return peers.get(id)?.name ?? `Chat que você não vê mais (${id})`
 }
+// nomes de grupo também podem revelar algo
+const gname = n => $('hide').checked ? `Grupo ${groups(localStorage).findIndex(g => g.name === n) + 1}` : n
 const plural = (n, one, many) => `${n.toLocaleString('pt-BR')} ${n === 1 ? one : many}`
 // quantas mensagens um conjunto de registros guarda
 const size = list => {
@@ -98,38 +104,95 @@ const erase = (what, select) => run(() => exclusive(async () => {
 let side
 function drawList() {
   const q = $('q2').value.toLocaleLowerCase(), found = []
-  for (const [id, p] of peers) if ((side === 'from' ? p.read : p.write) && p.name.toLocaleLowerCase().includes(q)) found.push(id)
-  $('list').replaceChildren(...found.slice(0, 100).map(id => el('button', { type: 'button', textContent: name(id), onclick: () => choose(id) })),
+  for (const [id, p] of peers) if ((side === 'from' ? p.read : p.write) && name(id).toLocaleLowerCase().includes(q)) found.push(id)
+  const multi = side === 'from', link = multi && parseLink($('q2').value)
+  // as já escolhidas aparecem primeiro, para conferir e desmarcar
+  if (multi) found.sort((a, b) => froms.includes(b) - froms.includes(a))
+  if (link) {
+    const go = fromLink(link)
+    $('list').replaceChildren(go ?? el('p', { textContent: 'O link é de um chat que não está na sua lista ou não permite copiar.' }))
+  } else $('list').replaceChildren(...found.slice(0, 100).map(id => el('button', { type: 'button', textContent: name(id), ariaPressed: multi ? String(froms.includes(id)) : null, onclick: () => choose(id) })),
     el('p', { textContent: !found.length ? 'Nenhum chat encontrado.' : found.length > 100 ? `Mais ${found.length - 100} chats: digite para filtrar.` : '' }))
+  $('pclose').textContent = multi ? `Concluir (${froms.length})` : 'Fechar'
+  // pastas do Telegram: um toque marca ou desmarca os chats dela
+  $('folders').replaceChildren(...(multi && !link ? folders : []).map((f, i) => {
+    const ids = f.ids.filter(id => peers.get(id)?.read && id !== Number($('to').value))
+    const all = ids.length && ids.every(id => froms.includes(id))
+    return el('button', { type: 'button', textContent: `${all ? '✓ ' : ''}${$('hide').checked ? `Pasta ${i + 1}` : f.title} (${ids.length})`, disabled: !ids.length, onclick: () => {
+      froms = all ? froms.filter(id => !ids.includes(id)) : [...new Set([...froms, ...ids])]
+      recall(); drawList(); summary()
+    } })
+  }))
 }
 function openPicker(which) {
   side = which
-  $('ptitle').textContent = which === 'from' ? 'De onde copiar?' : 'Para onde enviar?'
+  $('ptitle').textContent = which === 'from' ? 'De onde copiar? (marque uma ou várias)' : 'Para onde enviar?'
+  $('q2').placeholder = which === 'from' ? 'Nome ou link de mensagem' : 'Buscar pelo nome'
+  $('folders').replaceChildren()
   $('q2').value = ''
   drawList()
   $('picker').showModal()
 }
-// como no terminal, cada caminho lembra o método usado
+const checked = () => Object.keys(FILTERS).filter(k => $('kind-' + k).checked)
+// como cada origem será enviada
+function methodFor(from, list = entries(localStorage)) {
+  const last = remembered(list, from, Number($('to').value)), old = last ? splitMethod(last) : null
+  const base = setMethod || !old ? $('method').value : old.base
+  return joinMethod(base, setFilter || !old ? checked() : old.only)
+}
+// com uma origem só, a tela mostra o jeito lembrado dela; nada escondido
+function recall() {
+  setMethod = setFilter = false
+  const last = froms.length === 1 && remembered(entries(localStorage), froms[0], Number($('to').value))
+  if (!last) return
+  const { base, only } = splitMethod(last)
+  $('method').value = base
+  for (const k of Object.keys(FILTERS)) $('kind-' + k).checked = only.includes(k)
+}
 function choose(id) {
-  $(side).value = id
   $('after').value = '' // o “pular até o nº” vale só para o par em que foi digitado
-  $('picker').close()
-  const [used] = matching(entries(localStorage), { from: Number($('from').value), to: Number($('to').value) })
-  if (used) $('method').value = used.method
+  if (side === 'from') {
+    froms = froms.includes(id) ? froms.filter(x => x !== id) : [...froms, id]
+    drawList()
+  } else {
+    $('to').value = id
+    $('picker').close()
+  }
+  recall()
   summary()
+}
+// link de mensagem copiado no Telegram: vira a origem, a partir daquela mensagem
+function fromLink(link) {
+  const id = link.id ?? [...peers].find(([, p]) => p.username === link.username)?.[0]
+  if (!peers.get(id)?.read) return null
+  return el('button', { type: 'button', textContent: `Copiar “${name(id)}” a partir desta mensagem`, onclick: () => {
+    froms = [id]; recall(); $('after').value = link.msg - 1; $('picker').close(); summary()
+  } })
 }
 
 function summary() {
-  for (const [id, empty] of [['from', 'Tocar para escolher a origem'], ['to', 'Tocar para escolher o destino']])
-    $('pick' + id).textContent = Number($(id).value) ? name(Number($(id).value)) : empty
-  $('howtext').textContent = METHODS[$('method').value].label
-  const from = Number($('from').value), to = Number($('to').value)
-  if (!from || !to) { $('info').textContent = ''; return }
-  const list = matching(entries(localStorage), { from, to })
-  const same = list.find(e => e.method === $('method').value), other = list.filter(e => e !== same)
-  $('info').textContent = (same ? `Já copiado assim: ${size([same])}. Só o que for novo será enviado.` : 'Ainda não copiado desta forma: todo o histórico da origem será enviado.')
-    + (groupOf(localStorage, to) ? ` Grupo “${groupOf(localStorage, to).name}”: fotos e arquivos que o grupo já recebeu, do mesmo jeito, não se repetem.` : '')
-    + (other.length ? ` Atenção: este par já recebeu ${size(other)} por outro método; elas podem se repetir.` : '')
+  const to = Number($('to').value)
+  $('pickfrom').textContent = !froms.length ? 'Tocar para escolher a origem' : froms.length === 1 ? name(froms[0]) : `${froms.length} origens escolhidas`
+  $('pickto').textContent = to ? name(to) : 'Tocar para escolher o destino'
+  // o histórico é lido uma vez só, mesmo com muitas origens
+  const all = entries(localStorage), how = new Map(froms.map(id => [id, methodFor(id, all)]))
+  $('chosen').replaceChildren(...froms.length > 1 ? froms.map(id => el('div', { className: 'row' },
+    el('span', { textContent: name(id) + (to ? ` · ${methodLabel(how.get(id))}` : '') }),
+    el('button', { type: 'button', textContent: 'Tirar', ariaLabel: `Tirar ${name(id)}`, onclick: () => { froms = froms.filter(x => x !== id); recall(); summary() } }))) : [])
+  $('afterbox').hidden = froms.length > 1
+  const methods = new Set(to ? froms.map(id => splitMethod(how.get(id)).base) : [])
+  $('howtext').textContent = methods.size > 1 ? 'Cada origem como da última vez (toque para igualar)' : METHODS[[...methods][0] ?? $('method').value].label
+  if (!froms.length || !to) { $('info').textContent = ''; return }
+  let fresh = 0, mixed = 0, had = []
+  for (const from of froms) {
+    const list = matching(all, { from, to }), same = list.find(e => e.method === how.get(from))
+    if (same) had.push(same); else fresh++
+    if (list.some(e => e !== same && splitMethod(e.method).base !== splitMethod(how.get(from)).base)) mixed++
+  }
+  $('info').textContent = (had.length ? `Já copiado assim: ${size(had)}. Só o que for novo será enviado.` : '')
+    + (fresh ? ` ${froms.length > 1 ? plural(fresh, 'origem ainda não copiada', 'origens ainda não copiadas') + ' desta forma' : 'Ainda não copiado desta forma'}: todo o histórico será enviado.` : '')
+    + (groupOf(localStorage, to) ? ` Grupo “${gname(groupOf(localStorage, to).name)}”: fotos e arquivos que o grupo já recebeu, do mesmo jeito, não se repetem.` : '')
+    + (mixed ? ' Atenção: há mensagens já enviadas por outro método; elas podem se repetir.' : '')
 }
 
 function render() {
@@ -152,11 +215,15 @@ function render() {
       el('h3', { textContent: route }),
       el('small', { textContent: size(list) }),
       ...list.map(e => el('div', { className: 'row' },
-        el('span', { textContent: `${METHODS[e.method].label}: ${size([e])}, até a nº ${e.last}` + (e.pend.length ? ` (${e.pend.flat().length} pendentes)` : '') }),
-        el('button', { textContent: 'Apagar', ariaLabel: `Apagar ${METHODS[e.method].label} de ${route}`, onclick: () => erase(`o método “${METHODS[e.method].label}” de ${route}`, { from, to, method: e.method }) }))),
-      el('button', { textContent: 'Usar na cópia', onclick: () => pick(from, to) }),
+        el('span', { textContent: `${methodLabel(e.method)}: ${size([e])}, até a nº ${e.last}` + (e.pend.length ? ` (${e.pend.flat().length} pendentes)` : '') }),
+        el('button', { textContent: 'Apagar', ariaLabel: `Apagar ${methodLabel(e.method)} de ${route}`, onclick: () => erase(`o método “${methodLabel(e.method)}” de ${route}`, { from, to, method: e.method }) }))),
+      el('button', { textContent: 'Usar na cópia', onclick: () => pick([from], to) }),
       el('button', { className: 'link', textContent: 'Apagar este caminho (todos os métodos)', onclick: () => erase(`o caminho ${route}`, { from, to }) }))
   }))
+  // um toque para buscar as novidades de tudo o que alimenta um destino
+  const dests = new Map()
+  for (const e of all) if (peers.get(e.to)?.write && peers.get(e.from)?.read && e.from !== e.to) dests.set(e.to, new Set([...dests.get(e.to) ?? [], e.from]))
+  $('routes').prepend(...[...dests].map(([to, set]) => el('button', { className: 'primary', textContent: `Copiar novidades para ${name(to)} (${plural(set.size, 'origem', 'origens')})`, onclick: () => pick([...set], to) })))
 }
 
 // edição de grupo: mesma trava da cópia, para não mudar o grupo no meio dela
@@ -166,26 +233,26 @@ function renderGroups() {
   const list = groups(localStorage)
   $('nogroups').hidden = list.length > 0
   $('groups').replaceChildren(...list.map(g => {
-    const add = el('select', { ariaLabel: `Adicionar destino ao grupo ${g.name}` }, new Option('Adicionar destino…', ''))
+    const add = el('select', { ariaLabel: `Adicionar destino ao grupo ${gname(g.name)}` }, new Option('Adicionar destino…', ''))
     for (const [id, p] of peers) if (p.write && !g.ids.includes(id)) add.add(new Option(name(id), id))
     add.onchange = () => edit(async () => {
       const id = Number(add.value), old = groupOf(localStorage, id)
-      if (old && !await dialog({ title: 'Mudar de grupo?', lines: [`${name(id)} sairá de “${old.name}” e entrará em “${g.name}”.`], yes: 'Mudar' })) return
+      if (old && !await dialog({ title: 'Mudar de grupo?', lines: [`${name(id)} sairá de “${gname(old.name)}” e entrará em “${gname(g.name)}”.`], yes: 'Mudar' })) return
       setGroup(localStorage, id, g.name)
       log('Grupo atualizado.')
     })
     return el('article', {},
-      el('h3', { textContent: g.name }),
+      el('h3', { textContent: gname(g.name) }),
       ...g.ids.map(id => el('div', { className: 'row' },
         el('span', { textContent: name(id) }),
-        el('button', { textContent: 'Tirar', ariaLabel: `Tirar ${name(id)} do grupo ${g.name}`, onclick: () => edit(async () => {
-          if (!await dialog({ title: 'Tirar do grupo?', lines: [`${name(id)} e os outros de “${g.name}” deixam de evitar repetições entre si.`, 'O histórico não é apagado. Você pode colocá-lo de volta.'], yes: 'Tirar' })) return
+        el('button', { textContent: 'Tirar', ariaLabel: `Tirar ${name(id)} do grupo ${gname(g.name)}`, onclick: () => edit(async () => {
+          if (!await dialog({ title: 'Tirar do grupo?', lines: [`${name(id)} e os outros de “${gname(g.name)}” deixam de evitar repetições entre si.`, 'O histórico não é apagado. Você pode colocá-lo de volta.'], yes: 'Tirar' })) return
           setGroup(localStorage, id, '')
           log('Grupo atualizado.')
         }) }))),
       add,
       el('button', { className: 'link', textContent: 'Excluir grupo', onclick: () => edit(async () => {
-        if (!await dialog({ title: `Excluir o grupo “${g.name}”?`, lines: ['Os chats e o histórico não são apagados. Eles só deixam de evitar repetições entre si.'], yes: 'Excluir grupo', danger: true })) return
+        if (!await dialog({ title: `Excluir o grupo “${gname(g.name)}”?`, lines: ['Os chats e o histórico não são apagados. Eles só deixam de evitar repetições entre si.'], yes: 'Excluir grupo', danger: true })) return
         removeGroup(localStorage, g.name)
         log('Grupo excluído.')
       }) }))
@@ -200,12 +267,12 @@ function tab(which) {
   render()
 }
 
-function pick(from, to) {
+function pick(list, to) {
   if (busy) return
+  froms = list; $('to').value = to; $('after').value = ''; $('since').value = ''
+  for (const k of Object.keys(FILTERS)) $('kind-' + k).checked = false
+  recall() // também recupera o jeito usado
   tab('copy')
-  $('from').value = from
-  side = 'to'
-  choose(to) // também recupera o método usado
 }
 
 // cada par é uma escolha, como no Telegram: [opção, texto se ligada, texto se desligada, ordem]
@@ -214,7 +281,7 @@ const OPTIONS = [['author', 'Mostrar remetente', 'Ocultar remetente'], ['caption
 let draft = { ...DEFAULTS }
 
 function drawOptions() {
-  const f = draft, from = Number($('from').value)
+  const f = draft, from = froms[0]
   $('bubble').replaceChildren(...[
     f.author && el('b', { textContent: `Encaminhada de ${from ? name(from) : 'Nome da origem'}` }),
     f.media && el('div', { className: f.spoiler ? 'photo blur' : 'photo', textContent: f.spoiler ? 'Toque para ver' : 'Foto' }),
@@ -230,12 +297,12 @@ function drawOptions() {
   $('asnew').hidden = !METHODS[keyOf(f)].rebuild
 }
 $('how').onclick = () => {
-  draft = { ...METHODS[$('method').value].flags }
+  draft = { ...METHODS[froms.length && Number($('to').value) ? splitMethod(methodFor(froms[0])).base : $('method').value].flags }
   drawOptions()
   $('sheet').showModal()
 }
 $('cancelhow').onclick = () => $('sheet').close()
-$('apply').onclick = () => { $('method').value = keyOf(draft); $('sheet').close(); summary() }
+$('apply').onclick = () => { $('method').value = keyOf(draft); setMethod = true; $('sheet').close(); summary() }
 let randomLong
 
 $('login').onsubmit = e => { e.preventDefault(); run(async () => {
@@ -245,7 +312,8 @@ $('login').onsubmit = e => { e.preventDefault(); run(async () => {
   if (!saved && await ask('Repita a senha do cofre', 'password', 'Esta senha protege seu login neste aparelho. Ela não pode ser recuperada.') !== pass) throw Error('As senhas não conferem')
   log('Abrindo…')
   const v = saved ? await unseal(pass, saved) : { apiId: Number(await ask('API ID', 'text', 'Entre em my.telegram.org com seu telefone, abra “API development tools” e copie o número api_id.')), apiHash: (await ask('API Hash', 'password', 'Na mesma página, copie o código api_hash.')).trim() }
-  const { TelegramClient } = await import('@mtcute/web'), { MemoryStorage, networkMiddlewares } = await import('@mtcute/core')
+  const { TelegramClient } = await import('@mtcute/web'), core = await import('@mtcute/core'), { MemoryStorage, networkMiddlewares, Dialog, getMarkedPeerId } = core
+  ;({ InputMedia, SearchFilters } = core)
   ;({ randomLong } = await import('@mtcute/core/utils.js'))
   await tg?.destroy?.()?.catch(() => {}) // sobra de uma tentativa anterior
   // fica depois das camadas padrão para ver cada resposta antes da espera automática; não altera nada
@@ -261,34 +329,80 @@ $('login').onsubmit = e => { e.preventDefault(); run(async () => {
   $('pass').value = ''
   log('Carregando seus chats…')
   peers.clear()
+  const dialogs = []
+  let self
   for await (const d of tg.iterDialogs({ archived: 'keep' })) {
+    dialogs.push(d)
     const p = d.peer ?? d.chat, raw = p.raw ?? {}
+    if (raw.self) self = p.id
     if (raw.deactivated || raw.left || /Forbidden$/.test(raw._)) continue
     const admin = raw.creator || raw.adminRights
     const write = !raw.deleted && (raw.broadcast ? !!(raw.creator || raw.adminRights?.postMessages)
       : !!(admin || !(raw.bannedRights?.sendMessages || raw.defaultBannedRights?.sendMessages)))
     // guarda o endereço completo agora: o cache pode trocá-lo por uma cópia "min", recusada pelo Telegram
-    peers.set(p.id, { peer: p.inputPeer, name: raw.self ? 'Mensagens salvas' : p.displayName, read: !raw.noforwards, write })
+    peers.set(p.id, { peer: p.inputPeer, name: raw.self ? 'Mensagens salvas' : p.displayName, read: !raw.noforwards, write, username: p.username?.toLowerCase() })
   }
+  folders = await loadFolders(Dialog, getMarkedPeerId, dialogs, self).catch(() => []) // sem pastas, o resto funciona
   await navigator.storage?.persist?.().catch(() => {})
   $('login').hidden = true; $('app').hidden = false
   tab('copy'); log('Conectado.')
-  const job = JSON.parse(localStorage.getItem('job') || 'null')
-  if (job && peers.has(job.from) && peers.has(job.to)) {
-    $('from').value = job.from; $('to').value = job.to; $('method').value = job.method
+  const job = JSON.parse(localStorage.getItem('job') || 'null'), was = job?.froms ?? (job?.from ? [job.from] : [])
+  if (was.length && was.every(id => peers.has(id)) && peers.has(job.to)) {
+    froms = was; $('to').value = job.to; $('method').value = job.method
+    for (const k of Object.keys(FILTERS)) $('kind-' + k).checked = !!job.only?.includes(k)
+    $('since').value = job.since ?? ''
+    // várias origens: cada caminho já lembra o seu jeito; uma só: o da tela interrompida
+    setMethod = setFilter = was.length === 1
     summary(); log('Há uma cópia interrompida, já selecionada. Toque em “Revisar e copiar”.')
   }
 }) }
 
+// pastas do Telegram, resolvidas com a lista de chats já carregada (sem pedidos extras por pasta)
+async function loadFolders(Dialog, markedId, dialogs, self) {
+  const res = await tg.getFolders()
+  return res.filters.filter(f => f._ !== 'dialogFilterDefault').flatMap(f => {
+    const fix = list => (list ?? []).map(p => p._ === 'inputPeerSelf' ? { _: 'inputPeerUser', userId: self } : p)
+    const safe = { ...f, pinnedPeers: fix(f.pinnedPeers), includePeers: fix(f.includePeers), excludePeers: fix(f.excludePeers) }
+    try {
+      const match = Dialog.filterFolder(safe, false), pinned = new Set(safe.pinnedPeers.map(markedId))
+      const ids = dialogs.filter(d => pinned.has(d.peer.id) || match(d)).map(d => d.peer.id)
+      return [{ title: f.title?.text ?? String(f.title), ids }]
+    } catch { return [] }
+  })
+}
+
+// ---- cópia do histórico nas Mensagens salvas
+async function cloudSave() {
+  const file = InputMedia.document(new TextEncoder().encode(dump(localStorage)), { fileName: BACKUP_NAME, fileMime: 'application/json', caption: 'Histórico do TG Copy (sem textos de mensagens). Não apague se quiser restaurar.' })
+  const sent = await tg.sendMedia('me', file, { silent: true })
+  // troca só a cópia que este aparelho mesmo criou, e só depois de a nova chegar
+  const old = Number(localStorage.getItem('cloudid') || 0)
+  localStorage.setItem('cloudid', sent.id)
+  if (old) await tg.deleteMessagesById('me', [old]).catch(() => {})
+}
+async function cloudLoad() {
+  for await (const m of tg.iterSearchMessages({ chatId: 'me', filter: SearchFilters.Document, limit: 500 })) {
+    // arquivo encaminhado de outra pessoa não vale
+    if (m.forward || m.media?.fileName !== BACKUP_NAME) continue
+    return merge(localStorage, new TextDecoder().decode(await tg.downloadAsBuffer(m.media)))
+  }
+  throw Error('Nenhuma cópia do histórico nas Mensagens salvas')
+}
+
 $('go').onclick = () => run(() => exclusive(async () => {
-  const from = Number($('from').value), to = Number($('to').value), method = $('method').value
-  if (!from || !to) throw Error('Escolha a origem e o destino')
-  if (from === to) throw Error('Origem e destino são iguais')
-  if (!peers.has(from) || !peers.has(to)) throw Error('Você não tem mais acesso a um desses chats. Escolha outro.')
-  const startAfter = Number($('after').value || 0)
+  const to = Number($('to').value), method = $('method').value
+  if (!froms.length || !to) throw Error('Escolha a origem e o destino')
+  if (froms.includes(to)) throw Error('O destino também está entre as origens: tire-o')
+  if (!peers.has(to) || froms.some(id => !peers.has(id))) throw Error('Você não tem mais acesso a um desses chats. Escolha outro.')
+  const startAfter = froms.length === 1 ? Number($('after').value || 0) : 0
   if (!Number.isSafeInteger(startAfter) || startAfter < 0) throw Error('O número da mensagem é inválido')
-  await adoptLegacy(localStorage, from, to)
+  const day = $('since').value, since = day ? new Date(`${day}T00:00:00`).getTime() : 0
+  const only = checked(), silent = $('silent').checked
+  for (const from of froms) await adoptLegacy(localStorage, from, to)
   render()
+  const sources = froms.map(id => { const m = methodFor(id); return { id, from: peers.get(id).peer, method: m, key: hkey(id, to, m) } })
+  const byPeer = new Map(sources.map(s => [s.from, s.id]))
+  const who = from => name(byPeer.get(from))
   stopped = false
   $('form').disabled = true; $('stop').hidden = false
   // o navegador solta a trava ao trocar de aba: pede de novo ao voltar
@@ -311,21 +425,27 @@ $('go').onclick = () => run(() => exclusive(async () => {
   for (const [target, type] of marks) target.addEventListener(type, mark)
   $('bar').hidden = true
   $('away').hidden = true
+  let began = false
   try {
     const finished = await copy({
-      tg, from: peers.get(from).peer, to: peers.get(to).peer, method, key: hkey(from, to, method),
-      store: localStorage, startAfter, randomId: () => randomLong(), stop: () => stopped, sleep, log,
+      tg, to: peers.get(to).peer, sources, store: localStorage, startAfter, since, silent, randomId: () => randomLong(), stop: () => stopped, sleep, log,
       progress: (done, total) => { $('bar').hidden = false; $('bar').max = total; $('bar').value = done },
-      confirm: async ({ fresh, pending, minutes }) => await dialog({
+      confirm: async ({ fresh, pending, minutes, per, failed, protected: locked }) => await dialog({
         title: 'Enviar agora?',
-        lines: [`De: ${name(from)}`, `Para: ${name(to)}`, `Como: ${METHODS[method].label}`,
-          `${plural(fresh, 'mensagem nova', 'mensagens novas')}` + (pending ? ` e ${plural(pending, 'pendente', 'pendentes')}` : ''),
+        lines: [`Para: ${name(to)}`,
+          ...per.slice(0, 8).map(p => `${who(p.from)}: ${plural(p.fresh, 'nova', 'novas')}` + (p.pending ? ` e ${plural(p.pending, 'pendente', 'pendentes')}` : '') + ` · ${methodLabel(p.method)}`),
+          ...(per.length > 8 ? [`… e mais ${per.length - 8} origens`] : []),
+          `Total: ${plural(fresh, 'mensagem nova', 'mensagens novas')}` + (pending ? ` e ${plural(pending, 'pendente', 'pendentes')}` : ''),
+          ...(failed.length ? [`Não foi possível ler (ficam de fora): ${failed.map(who).join(', ')}`] : []),
+          ...(locked ? [`${plural(locked, 'mensagem protegida ou temporária fica', 'mensagens protegidas ou temporárias ficam')} de fora`] : []),
           ...(startAfter ? [`Pulando as mensagens até a nº ${startAfter}`] : []),
+          ...(since ? [`Só a partir de ${day.split('-').reverse().join('/')}. As anteriores não serão enviadas nas próximas cópias deste caminho.`] : []),
+          ...(silent ? ['Envio sem som'] : []),
           `Tempo estimado: cerca de ${ritmo.duration(minutes)}. A velocidade se ajusta sozinha. Deixe o app aberto na tela.`],
         yes: 'Enviar',
-      }) && (localStorage.setItem('job', JSON.stringify({ from, to, method })), log('Enviando…'), $('dim').hidden = false, true),
+      }) && (began = true, localStorage.setItem('job', JSON.stringify({ froms, to, method, only, since: day })), log('Enviando…'), $('dim').hidden = false, true),
     })
-    if (finished) { localStorage.removeItem('job'); $('after').value = '' }
+    if (finished) { localStorage.removeItem('job'); $('after').value = ''; navigator.vibrate?.(200) }
   } finally {
     document.removeEventListener('visibilitychange', wake)
     for (const [target, type] of marks) target.removeEventListener(type, mark)
@@ -333,6 +453,10 @@ $('go').onclick = () => run(() => exclusive(async () => {
     $('form').disabled = false; $('stop').hidden = true
     $('dim').hidden = true; $('rest').hidden = true
     render()
+    if (began && $('cloudauto').checked) {
+      const done = $('log').textContent
+      await cloudSave().then(() => log(`${done} Histórico guardado nas Mensagens salvas.`), () => log(`${done} Não foi possível guardar o histórico nas Mensagens salvas.`))
+    }
   }
 }))
 $('stop').onclick = () => { stopped = true; log('Parando…') }
@@ -343,7 +467,45 @@ $('pickfrom').onclick = () => openPicker('from')
 $('pickto').onclick = () => openPicker('to')
 $('q2').oninput = drawList
 $('pclose').onclick = () => $('picker').close()
-$('hide').onchange = render
+$('kinds').replaceChildren(...Object.entries(FILTERS).map(([k, t]) => el('label', { className: 'check' },
+  el('input', { type: 'checkbox', id: 'kind-' + k, onchange: () => { setFilter = true; summary() } }), t[0].toUpperCase() + t.slice(1))))
+for (const id of ['silent', 'cloudauto']) {
+  $(id).checked = localStorage.getItem(id) === '1'
+  $(id).onchange = () => localStorage.setItem(id, $(id).checked ? '1' : '')
+}
+$('cloudsave').onclick = () => run(() => exclusive(async () => { log('Guardando…'); await cloudSave(); log('Histórico guardado nas suas Mensagens salvas.') }))
+$('cloudload').onclick = () => run(() => exclusive(async () => {
+  log('Procurando nas Mensagens salvas…')
+  const n = await cloudLoad()
+  recall(); render()
+  log(`Histórico restaurado: ${plural(n, 'registro', 'registros')}.`)
+}))
+// ocultar é livre e fica gravado; voltar a mostrar exige a senha do cofre
+const setHide = on => { $('hide').checked = on; localStorage.setItem('hide', on ? '1' : ''); render() }
+$('hide').checked = localStorage.getItem('hide') === '1'
+let misses = 0
+$('hide').onchange = () => {
+  if ($('hide').checked) return setHide(true)
+  $('hide').checked = true
+  const wait = Number(localStorage.getItem('hidewait') || 0) - Date.now()
+  if (wait > 0) return log(`Muitas senhas erradas. Tente em ${Math.ceil(wait / 60000)} min.`)
+  $('upass').value = ''; $('uerr').textContent = ''; $('unhide').showModal()
+}
+$('uform').onsubmit = async e => {
+  e.preventDefault()
+  $('uok').disabled = true
+  try {
+    await unseal($('upass').value, localStorage.getItem('vault'))
+    if ($('unhide').open) { misses = 0; $('unhide').close(); setHide(false) }
+  } catch {
+    $('uerr').textContent = 'Senha incorreta'
+    if (++misses >= 3) { misses = 0; localStorage.setItem('hidewait', Date.now() + 300000); $('unhide').close(); log('Muitas senhas erradas. Tente em 5 min.') }
+  }
+  $('uok').disabled = false; $('upass').value = ''
+}
+$('ucancel').onclick = () => $('unhide').close()
+// outra aba aberta acompanha
+addEventListener('storage', e => { if (e.key === 'hide' && !$('app').hidden) { $('hide').checked = e.newValue === '1'; $('picker').close(); $('dlg').close('no'); $('sheet').close(); render() } })
 $('tab-copy').onclick = () => tab('copy')
 $('tab-history').onclick = () => tab('history')
 $('tab-groups-tab').onclick = () => tab('groups-tab')

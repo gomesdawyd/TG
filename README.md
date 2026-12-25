@@ -1,6 +1,6 @@
 # TG Copy
 
-Copia mensagens de um chat do Telegram para outro, direto no navegador do celular ou do computador. Não precisa de servidor nem de instalar aplicativo. Versão web atual: **TG Copy 20**.
+Copia mensagens de um ou vários chats do Telegram para outro, direto no navegador do celular ou do computador. Não precisa de servidor nem de instalar aplicativo. Versão web atual: **TG Copy 22**.
 
 ## Sumário
 1. [Antes de começar](#antes-de-começar) · 2. [Publicar](#publicar) · 3. [Primeiro acesso](#primeiro-acesso) · 4. [Como copiar](#como-copiar) · 5. [Opções de envio](#opções-de-envio) · 6. [Velocidade e proteção](#velocidade-e-proteção-da-conta) · 7. [Grupos](#grupos) · 8. [Histórico](#histórico) · 9. [Privacidade](#privacidade-e-segurança) · 10. [Avisos e problemas](#avisos-e-problemas) · 11. [Limites](#limites-conhecidos) · 12. [Para quem programa](#para-quem-programa)
@@ -12,16 +12,13 @@ Copia mensagens de um chat do Telegram para outro, direto no navegador do celula
 - Copie apenas conteúdo que você tem direito de copiar.
 
 ## Publicar
-**Uma única vez**
-1. No repositório do GitHub, crie o arquivo `.github/workflows/pages.yml` com o conteúdo de `web/.github/workflows/pages.yml` deste projeto.
-2. Em *Settings → Pages*, escolha **GitHub Actions**.
+O site é publicado sozinho quando uma mudança entra na branch `main`.
 
-**A cada nova versão**
-1. *Add file → Upload files*, envie o `tgcopy.zip` (sem extrair) e toque em *Commit changes*.
-2. Em *Actions*, espere o sinal verde. Se ficar vermelho, envie novamente o `tgcopy.zip` mais recente.
+1. Uma vez só: em *Settings → Pages*, escolha **GitHub Actions**.
+2. A cada mudança: junte o pull request (**Merge**) e, em *Actions*, espere o sinal verde. Se ficar vermelho, o site anterior continua no ar.
 3. Abra o site, recarregue e confira o número da versão no topo.
 
-Nunca envie ao GitHub o zip do projeto inteiro, arquivos `.env` ou `.session`, nem a pasta `storage/`.
+Nunca envie ao GitHub arquivos `.env` ou `.session`, nem a pasta `storage/`.
 
 ## Primeiro acesso
 1. Crie a **senha do cofre** (12 caracteres ou mais) e repita. Ela protege seu login neste aparelho e **não pode ser recuperada**.
@@ -32,7 +29,7 @@ Nunca envie ao GitHub o zip do projeto inteiro, arquivos `.env` ou `.session`, n
 Nas próximas vezes basta a senha do cofre.
 
 ## Como copiar
-1. Na aba **Copiar**, escolha a **origem** (dá para buscar pelo nome).
+1. Na aba **Copiar**, escolha uma ou várias **origens** (busque pelo nome ou toque numa **pasta** do seu Telegram) e toque em **Concluir**.
 2. Em **Como enviar**, ajuste as opções.
 3. Escolha o **destino**.
 4. Toque em **Revisar e copiar**, confira origem, destino, quantidade e tempo estimado, e toque em **Enviar**.
@@ -43,7 +40,23 @@ Durante a cópia:
 - **Parar cópia** é seguro: o que já foi enviado fica registrado.
 - Se a cópia for interrompida, ela aparece já selecionada no próximo acesso.
 
-Só o que é novo é enviado em uma próxima cópia do mesmo par e do mesmo jeito. Em **Opção avançada** você pode pular mensagens até um certo número.
+Só o que é novo é enviado em uma próxima cópia do mesmo par e do mesmo jeito.
+
+### Várias origens para um destino
+As origens são copiadas uma depois da outra, com uma só confirmação. Cada caminho lembra o jeito usado da última vez; se você mudar as opções, a mudança vale para todas. A mesma foto ou arquivo vindo de duas origens vai uma vez só. Se uma origem falhar (sem acesso ou encaminhamento proibido), as outras continuam.
+
+Depois da primeira vez, a aba **Histórico** mostra **Copiar novidades para …**: um toque seleciona todas as origens daquele destino.
+
+### Começar de uma mensagem
+No Telegram, toque na mensagem e copie o link; cole na busca de origem. Vale para canais e supergrupos da sua lista.
+
+### Opções avançadas
+| Opção | Efeito |
+|---|---|
+| Só fotos, vídeos, áudios ou outros arquivos | Copia apenas os tipos marcados. Uma cópia completa depois não repete essas mídias |
+| Somente a partir de uma data | As anteriores não são enviadas nas próximas cópias do mesmo caminho |
+| Pular até o nº | Só com uma origem |
+| Enviar sem som | O destino recebe sem alerta sonoro |
 
 ## Opções de envio
 | Opção | Efeito |
@@ -77,6 +90,7 @@ Coloque vários destinos em um grupo para que a mesma foto ou arquivo, enviado d
 É a memória do que já foi enviado; ela evita repetições.
 - Apagar não remove nada do Telegram, mas permite que o app envie de novo.
 - Dá para apagar um método, um caminho (origem → destino) ou um chat inteiro. São duas confirmações, a segunda digitando `APAGAR`. **Não há como desfazer.**
+- **Guardar nas Mensagens salvas** e **Restaurar** levam o histórico de um aparelho a outro pelo próprio Telegram. A opção automática substitui a cópia anterior criada no mesmo aparelho. O arquivo contém números de chats e de arquivos e os nomes dos seus grupos do app, nunca textos de mensagens.
 - **Baixar cópia do histórico** e **Importar histórico** levam histórico, grupos e velocidade aprendida para outro aparelho. Faça uma cópia antes de limpar o navegador ou trocar de celular.
 
 ## Privacidade e segurança
@@ -84,7 +98,7 @@ Coloque vários destinos em um grupo para que a mesma foto ou arquivo, enviado d
 - O login e as chaves da API são guardados **cifrados** (AES-GCM) com sua senha.
 - Histórico, grupos e velocidade ficam no navegador **sem cifra** (contêm números de chats e de arquivos, não textos).
 - O **registro de envio** tem só tempos, quantidades, tipos e códigos: sem nomes, números de chat, telefone, textos ou data.
-- **Ocultar nomes dos chats** protege a tela de olhares.
+- **Ocultar nomes** troca nomes de chats e grupos por códigos e continua ligado mesmo depois de fechar o app. Para mostrar de novo é preciso a senha do cofre; 3 erros bloqueiam a tentativa por 5 minutos. Isso protege a tela, não o Telegram: mantenha o celular com senha.
 - **Bloquear** volta à tela de senha. **Sair deste aparelho** apaga o login e mantém o histórico.
 
 ## Avisos e problemas
@@ -103,13 +117,12 @@ Coloque vários destinos em um grupo para que a mesma foto ou arquivo, enviado d
 
 ## Limites conhecidos
 - A cópia precisa do app aberto.
-- Chats que proíbem encaminhamento não podem ser origem.
+- Chats que proíbem encaminhamento não podem ser origem. Mensagens protegidas ou autodestrutivas são sempre puladas.
+- Tópicos de fóruns não são escolhidos separadamente: a origem traz todos e o envio a um fórum cai no tópico geral.
 - Legenda ou texto acima do limite do Telegram é recusado (não é dividido).
 - Uma falha do servidor no meio de um lote pode, raramente, repetir mensagens.
 - A versão web não lê o histórico da versão de terminal (`storage/`): usar as duas no mesmo destino pode repetir envios.
 
 ## Para quem programa
-- `web/core.js` (cofre, histórico e cópia), `web/ritmo.js` (velocidade), `web/app.js` (tela), `web/index.html`, `web/test.mjs`.
-- Testes: `cd web && node --test`.
-- Versão de terminal (Python, Termux): veja `LEIA-ME.md`; checagem com `python3 verify_build.py`.
-- Histórico técnico em `REVISAO_TECNICA.md`; regras do projeto em `DIRETRIZES.md`.
+- `core.js` (cofre, histórico e cópia), `ritmo.js` (velocidade), `app.js` (tela), `index.html`, `test.mjs`.
+- Testes: `node --test`.

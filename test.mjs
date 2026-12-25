@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import * as ritmo from './ritmo.js'
 import assert from 'node:assert/strict'
-import { seal, unseal, batches, copy, entries, matching, remove, merge, dump, adoptLegacy, legacyKey, groups, addGroup, setGroup, DEFAULTS, keyOf, fit, METHODS } from './core.js'
+import { seal, unseal, batches, copy, entries, matching, remove, merge, dump, adoptLegacy, legacyKey, groups, addGroup, setGroup, DEFAULTS, keyOf, fit, METHODS, BACKUP_NAME, parseLink, mediaType, joinMethod, remembered } from './core.js'
 
 const m = (id, t = 'message') => ({ id, raw: { _: t } })
 const mem = () => { const o = {}; return { getItem: k => o[k] ?? null, setItem: (k, v) => { o[k] = String(v) }, removeItem: k => { delete o[k] } } }
@@ -364,4 +364,83 @@ test('Sessão 98: envio remontado lê em bloco', async () => {
   const tg = { async *iterHistory() { yield msg(3); yield msg(2); yield msg(1) }, async getMessages(_, ids) { reads++; return ids.map(msg) }, async call() { sends++ } }
   await copy({ tg, store: mem(), from: 1, to: 2, method: 'plain', key: '1>2>plain', randomId: () => 1, stop: () => false, sleep: async () => {} })
   assert.deepEqual([reads, sends], [1, 3])
+})
+
+// ---- TG Copy 22: várias origens, filtros, proteções e links
+const multi = (chats, sent, bad = {}) => ({
+  async *iterHistory(from, { minId }) { if (bad[from] === 'ler') throw Object.assign(Error('x'), { text: 'CHANNEL_PRIVATE', code: 400 }); for (const x of [...chats[from]].reverse()) if (x.id > minId) yield x },
+  async getMessages(from, ids) { return ids.map(i => chats[from].find(x => x.id === i) ?? null) },
+  async forwardMessagesById({ fromChatId, messages, silent }) {
+    if (bad[fromChatId] === 'enviar') throw Object.assign(Error('x'), { text: 'CHAT_FORWARDS_RESTRICTED', code: 400 })
+    sent.push([fromChatId, ...messages, ...(silent ? ['mudo'] : [])])
+  },
+})
+const src = (...ids) => ids.map(id => ({ from: id, key: `${id}>9>anon`, method: 'anon' }))
+const run = (tg, store, sources, extra) => copy({ tg, to: 9, sources, store, stop: () => false, sleep: async () => {}, ...extra })
+
+test('várias origens: uma confirmação, em ordem, sem repetir mídia entre elas', async () => {
+  const store = mem(), sent = [], asked = []
+  await run(multi({ 1: [doc(1, '7')], 2: [doc(1, '7'), m(2)] }, sent), store, src(1, 2), { confirm: async s => { asked.push(s); return true } })
+  assert.deepEqual(sent, [[1, 1], [2, 2]])
+  assert.equal(asked.length, 1)
+  assert.deepEqual(asked[0].per.map(p => [p.from, p.fresh]), [[1, 1], [2, 2]])
+  assert.deepEqual(entries(store).map(e => [e.from, e.last, e.count]), [[1, 1, 1], [2, 2, 1]])
+})
+test('várias origens: a que falha na leitura ou no envio não derruba as outras', async () => {
+  for (const how of ['ler', 'enviar']) {
+    const store = mem(), sent = []
+    let screen = ''
+    await run(multi({ 1: [m(1)], 2: [m(1)], 3: [m(1)] }, sent, { 2: how }), store, src(1, 2, 3), { log: t => { screen = t } })
+    assert.deepEqual(sent, [[1, 1], [3, 1]], how)
+    assert.match(screen, /falharam: 1/)
+    assert.ok(!entries(store).some(e => e.from === 2))
+  }
+})
+test('várias origens: pausa da conta para tudo', async () => {
+  const tg = { ...multi({ 1: [m(1)], 2: [m(1)] }, []), async *iterHistory() { throw Object.assign(Error('x'), { seconds: 90, text: 'FLOOD_WAIT_%d', code: 420 }) } }
+  await assert.rejects(run(tg, mem(), src(1, 2)), /esperar 2 minutos/)
+})
+test('filtro por tipo não faz a cópia completa duplicar nem pular', async () => {
+  const store = mem(), sent = []
+  const photo = (id, p) => ({ id, raw: { _: 'message', media: { _: 'messageMediaPhoto', photo: { id: p } } } })
+  const tg = multi({ 1: [m(1), photo(2, '5'), m(3)] }, sent)
+  await run(tg, store, [{ from: 1, key: '1>9>anon+photo', method: 'anon+photo' }])
+  await run(tg, store, src(1))
+  assert.deepEqual(sent, [[1, 2], [1, 1, 3]])
+  await run(tg, store, [{ from: 1, key: '1>9>anon+photo', method: 'anon+photo' }])
+  assert.equal(sent.length, 2)
+  const other = mem(); merge(other, dump(store))
+  assert.deepEqual(entries(other), entries(store))
+  assert.throws(() => merge(mem(), JSON.stringify({ tgcopy: 1, hist: { '1>9>anon+lixo': { last: 1, count: 1, pend: [] } } })))
+})
+test('protegidas, autodestrutivas e a cópia do histórico nunca saem', async () => {
+  const sent = [], bad = [
+    { id: 1, raw: { _: 'message', noforwards: true } },
+    { id: 2, raw: { _: 'message', media: { _: 'messageMediaPhoto', ttlSeconds: 10, photo: { id: 1 } } } },
+    { id: 3, raw: { _: 'message', media: { document: { id: 2, attributes: [{ _: 'documentAttributeFilename', fileName: BACKUP_NAME }] } } } },
+  ]
+  await run(multi({ 1: [...bad, m(4)] }, sent), mem(), src(1))
+  assert.deepEqual(sent, [[1, 4]])
+})
+test('data inicial e envio sem som', async () => {
+  const sent = [], at = (id, day) => ({ id, raw: { _: 'message', date: day * 86400 } })
+  await run(multi({ 1: [at(1, 1), at(2, 5), at(3, 9)] }, sent), mem(), src(1), { since: 5 * 86400000, silent: true })
+  assert.deepEqual(sent, [[1, 2, 3, 'mudo']])
+})
+test('sem som também no envio remontado', async () => {
+  const calls = []
+  const tg = { ...builder(calls), async call(q) { calls.push(q.silent) } }
+  await copy(base(tg, mem(), { key: '1>2>plain', method: 'plain', randomId: () => 1, silent: true }))
+  assert.equal(calls[0], true)
+})
+test('links de mensagem, tipos de mídia e o último jeito do caminho', () => {
+  assert.deepEqual(parseLink('https://t.me/c/123/45'), { id: -1000000000123, msg: 45 })
+  assert.deepEqual(parseLink('t.me/c/123/7/45?single'), { id: -1000000000123, msg: 45 })
+  assert.deepEqual(parseLink('https://t.me/Canal_X/9'), { username: 'canal_x', msg: 9 })
+  for (const x of ['t.me/canal', 'https://exemplo.com/a/1', 'Canal Alfa', '']) assert.equal(parseLink(x), null)
+  const d = (...a) => mediaType({ media: { document: { attributes: a.map(_ => ({ _ })) } } })
+  assert.deepEqual([d(), d('documentAttributeVideo'), d('documentAttributeAudio'), d('documentAttributeSticker', 'documentAttributeVideo')], ['file', 'video', 'audio', null])
+  assert.equal(joinMethod('anon', ['video', 'photo']), 'anon+photo.video')
+  assert.equal(joinMethod('text', ['photo']), 'text')
+  assert.equal(remembered([{ from: 1, to: 2, method: 'fwd', at: 1 }, { from: 1, to: 2, method: 'anon', at: 9 }], 1, 2), 'anon')
 })
