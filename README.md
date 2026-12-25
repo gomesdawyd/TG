@@ -1,6 +1,6 @@
 # TG Copy
 
-Copia mensagens de um ou vários chats do Telegram para outro, direto no navegador do celular ou do computador. Não precisa de servidor nem de instalar aplicativo. Versão web atual: **TG Copy 22**.
+Copia mensagens de um ou vários chats do Telegram para outro, direto no navegador do celular ou do computador. Não precisa de servidor nem de instalar aplicativo. Versão web atual: **TG Copy 23**.
 
 ## Sumário
 1. [Antes de começar](#antes-de-começar) · 2. [Publicar](#publicar) · 3. [Primeiro acesso](#primeiro-acesso) · 4. [Como copiar](#como-copiar) · 5. [Opções de envio](#opções-de-envio) · 6. [Velocidade e proteção](#velocidade-e-proteção-da-conta) · 7. [Grupos](#grupos) · 8. [Histórico](#histórico) · 9. [Privacidade](#privacidade-e-segurança) · 10. [Avisos e problemas](#avisos-e-problemas) · 11. [Limites](#limites-conhecidos) · 12. [Para quem programa](#para-quem-programa)
@@ -38,7 +38,7 @@ Durante a cópia:
 - **Deixe o app aberto na tela.** Trocar de app ou bloquear o celular costuma pausar o envio.
 - **Escurecer a tela** economiza bateria sem bloquear o aparelho; toque na tela preta para voltar.
 - **Parar cópia** é seguro: o que já foi enviado fica registrado.
-- Se a cópia for interrompida, ela aparece já selecionada no próximo acesso.
+- Se a cópia for interrompida, ela aparece já selecionada no próximo acesso, com as mesmas opções (inclusive “Pular até o nº”).
 
 Só o que é novo é enviado em uma próxima cópia do mesmo par e do mesmo jeito.
 
@@ -124,5 +124,5 @@ Coloque vários destinos em um grupo para que a mesma foto ou arquivo, enviado d
 - A versão web não lê o histórico da versão de terminal (`storage/`): usar as duas no mesmo destino pode repetir envios.
 
 ## Para quem programa
-- `core.js` (cofre, histórico e cópia), `ritmo.js` (velocidade), `app.js` (tela), `index.html`, `test.mjs`.
+- `core.js` (cofre, histórico e cópia), `ritmo.js` (velocidade), `app.js` (tela), `index.html`, `test.mjs`, `test-app.mjs` (tela, com navegador e Telegram simulados).
 - Testes: `node --test`.

@@ -246,7 +246,7 @@ const ITEM_ERROR = /MESSAGE_ID_INVALID|MSG_ID_INVALID|MEDIA_EMPTY|MEDIA_INVALID|
 const DAY = 86400000
 // Sessão 90: registro de ritmo para ajuste futuro, BAIXADO pela pessoa. Só números e códigos
 // de erro do Telegram: nunca nomes, IDs de chat, telefone, textos de mensagem ou chaves.
-export const BUILD = 22
+export const BUILD = 23
 const LOG_MAX = 5000
 // Sessão 93: lista fechada. Campo ou valor fora dela não é gravado nem exportado.
 const NUM = 't v total lvl n ms gap lo hi s rec15 http enviadas repetidas recusadas pendentes lidas leitura dur tentativa origens protegidas texto foto arquivo enquete outro velocidade teto cota hora de para espera'.split(' ')

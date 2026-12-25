@@ -150,7 +150,9 @@ function recall() {
   for (const k of Object.keys(FILTERS)) $('kind-' + k).checked = only.includes(k)
 }
 function choose(id) {
-  $('after').value = '' // o “pular até o nº” vale só para o par em que foi digitado
+  // o “pular até o nº” digitado vale só para o par; o que veio de um link vale para a origem, com qualquer destino
+  const before = Number($('to').value)
+  if (side === 'from' || (!$('after').dataset.link && before && before !== id)) { $('after').value = ''; delete $('after').dataset.link }
   if (side === 'from') {
     froms = froms.includes(id) ? froms.filter(x => x !== id) : [...froms, id]
     drawList()
@@ -166,7 +168,7 @@ function fromLink(link) {
   const id = link.id ?? [...peers].find(([, p]) => p.username === link.username)?.[0]
   if (!peers.get(id)?.read) return null
   return el('button', { type: 'button', textContent: `Copiar “${name(id)}” a partir desta mensagem`, onclick: () => {
-    froms = [id]; recall(); $('after').value = link.msg - 1; $('picker').close(); summary()
+    froms = [id]; recall(); $('after').value = link.msg - 1; $('after').dataset.link = '1'; $('picker').close(); summary()
   } })
 }
 
@@ -269,7 +271,7 @@ function tab(which) {
 
 function pick(list, to) {
   if (busy) return
-  froms = list; $('to').value = to; $('after').value = ''; $('since').value = ''
+  froms = list; $('to').value = to; $('after').value = ''; delete $('after').dataset.link; $('since').value = ''
   for (const k of Object.keys(FILTERS)) $('kind-' + k).checked = false
   recall() // também recupera o jeito usado
   tab('copy')
@@ -351,8 +353,10 @@ $('login').onsubmit = e => { e.preventDefault(); run(async () => {
     froms = was; $('to').value = job.to; $('method').value = job.method
     for (const k of Object.keys(FILTERS)) $('kind-' + k).checked = !!job.only?.includes(k)
     $('since').value = job.since ?? ''
-    // várias origens: cada caminho já lembra o seu jeito; uma só: o da tela interrompida
-    setMethod = setFilter = was.length === 1
+    $('after').value = job.after || ''
+    // o que a pessoa mudou antes da interrupção continua valendo, senão a retomada usaria o jeito antigo
+    setMethod = job.setMethod ?? was.length === 1
+    setFilter = job.setFilter ?? was.length === 1
     summary(); log('Há uma cópia interrompida, já selecionada. Toque em “Revisar e copiar”.')
   }
 }) }
@@ -443,7 +447,7 @@ $('go').onclick = () => run(() => exclusive(async () => {
           ...(silent ? ['Envio sem som'] : []),
           `Tempo estimado: cerca de ${ritmo.duration(minutes)}. A velocidade se ajusta sozinha. Deixe o app aberto na tela.`],
         yes: 'Enviar',
-      }) && (began = true, localStorage.setItem('job', JSON.stringify({ froms, to, method, only, since: day })), log('Enviando…'), $('dim').hidden = false, true),
+      }) && (began = true, localStorage.setItem('job', JSON.stringify({ froms, to, method, only, since: day, after: startAfter, setMethod, setFilter })), log('Enviando…'), $('dim').hidden = false, true),
     })
     if (finished) { localStorage.removeItem('job'); $('after').value = ''; navigator.vibrate?.(200) }
   } finally {
