@@ -152,7 +152,8 @@ export function merge(store, text) {
       && (v.media === undefined || Array.isArray(v.media) && v.media.every(x => /^-?\d+$/.test(x)))
     if (!ok) throw Error('Arquivo inválido')
     const media = [...new Set([...h[k]?.media ?? [], ...v.media ?? []])]
-    if (!h[k] || v.last > h[k].last) h[k] = v
+    const { last, count, pend, old, at } = v
+    if (!h[k] || last > h[k].last) h[k] = { last, count, pend, ...(old === true && { old }), ...(Number.isFinite(at) && { at }) }
     if (media.length) h[k] = { ...h[k], media }
   }
   const extra = data.groups ?? []
@@ -246,8 +247,35 @@ const ITEM_ERROR = /MESSAGE_ID_INVALID|MSG_ID_INVALID|MEDIA_EMPTY|MEDIA_INVALID|
 const DAY = 86400000
 // Sessão 90: registro de ritmo para ajuste futuro, BAIXADO pela pessoa. Só números e códigos
 // de erro do Telegram: nunca nomes, IDs de chat, telefone, textos de mensagem ou chaves.
-export const BUILD = 22
+export const BUILD = 23
 const LOG_MAX = 5000
+// Sessão 99: o registro é desligado por padrão, vence em 30 dias e sai com um resumo.
+export const LOG_DAYS = 30
+export const logging = store => store.getItem('logon') === '1'
+const readLog = store => { try { const l = JSON.parse(store.getItem('ratelog')); return Array.isArray(l) ? l : [] } catch { return [] } }
+const unexpired = (list, now) => list.filter(e => e?.t >= now / 1000 - LOG_DAYS * 86400)
+export function pruneLog(store, now = Date.now()) {
+  const all = readLog(store), kept = unexpired(all, now)
+  if (kept.length === all.length) return
+  if (kept.length) store.setItem('ratelog', JSON.stringify(kept))
+  else store.removeItem('ratelog')
+}
+const summarize = list => {
+  const r = { envios: 0, mensagens: 0, pausas: 0, erros: {} }
+  for (const e of list) {
+    if (e.e === 'envio') { r.envios++; r.mensagens += e.n ?? 0 }
+    else if (e.e === 'pausa') r.pausas++
+    else if (e.cod) r.erros[e.cod] = (r.erros[e.cod] ?? 0) + 1
+  }
+  return r
+}
+// Sessão 99: apaga o que o app guardou no aparelho. Só as chaves dele: o endereço github.io é
+// compartilhado. A proteção da conta (ritmo, janela, bloqueios ainda válidos) fica: não identifica chats.
+const OWN = /^(vault|hist|groups|ratelog|logon|job|hide|hidewait|silent|cloudauto|cloudid|next|cp:.*|dd:.*|cool:.*)$/
+export function eraseAll(store, now = Date.now()) {
+  const keys = Array.from({ length: store.length }, (_, i) => store.key(i))
+  for (const k of keys) if (OWN.test(k) && !(k.startsWith('cool:') && Number(store.getItem(k)) > now)) store.removeItem(k)
+}
 // Sessão 93: lista fechada. Campo ou valor fora dela não é gravado nem exportado.
 const NUM = 't v total lvl n ms gap lo hi s rec15 http enviadas repetidas recusadas pendentes lidas leitura dur tentativa origens protegidas texto foto arquivo enquete outro velocidade teto cota hora de para espera'.split(' ')
 const TEXT = { e: /^(inicio|envio|erro|repetir|lento|parada|fim|falha|pausa|ajuste|oculto|visivel|offline|online)$/, motivo: /^(subiu|pausa)$/, cod: /^[A-Z][A-Z0-9_%]{1,60}$/, met: /^(remontado|encaminhar)$/, etapa: /^(leitura|envio)$/, tipo: /^(texto|foto|arquivo|enquete|outro)$/ }
@@ -255,20 +283,18 @@ const clean = ev => Object.fromEntries(Object.entries(ev ?? {}).filter(([k, v]) 
   NUM.includes(k) ? Number.isFinite(v) : k === 'movel' ? typeof v === 'boolean' : k === 'modo' ? Object.hasOwn(METHODS, v) : Object.hasOwn(TEXT, k) && TEXT[k].test(v)))
 const kind = raw => ({ messageMediaPhoto: 'foto', messageMediaDocument: 'arquivo', messageMediaPoll: 'enquete', messageMediaWebPage: 'texto', messageMediaEmpty: 'texto' })[raw.media?._] ?? (raw.media ? 'outro' : 'texto')
 export const logEvent = (store, ev, now = Date.now) => {
-  let l = []
-  try { l = JSON.parse(store.getItem('ratelog')) || [] } catch {}
+  if (!logging(store)) return
+  let l = unexpired(readLog(store), now())
   l.push(clean({ t: Math.round(now() / 1000), ...ev }))
   if (l.length > LOG_MAX) l = l.slice(-LOG_MAX)
   try { store.setItem('ratelog', JSON.stringify(l)) } catch {}
 }
 const safeCode = c => /^[A-Z][A-Z0-9_%]{1,60}$/.test(c || '') ? c : 'OUTRO'
 export const dumpLog = store => {
-  let ev = []
-  try { ev = JSON.parse(store.getItem('ratelog')) || [] } catch {}
-  ev = ev.map(clean)
+  let ev = readLog(store).map(clean)
   const t0 = ev[0]?.t ?? 0 // tempo relativo: não revela data nem horário de uso
   ev = ev.map(x => ({ ...x, t: x.t - t0 }))
-  return JSON.stringify({ tgcopy_registro: 2, versao: BUILD, aviso: 'Sem nomes, IDs, telefone ou textos. t = segundos desde o primeiro evento; n = mensagens; ms = duração da chamada; velocidade = mensagens por minuto; cota = pedidos por hora; hora = pedidos na última hora; espera em ms.', aprendido: ritmo.status(store), eventos: ev })
+  return JSON.stringify({ tgcopy_registro: 2, versao: BUILD, aviso: 'Sem nomes, IDs, telefone ou textos. t = segundos desde o primeiro evento; n = mensagens; ms = duração da chamada; velocidade = mensagens por minuto; cota = pedidos por hora; hora = pedidos na última hora; espera em ms.', aprendido: ritmo.status(store), resumo: summarize(ev), eventos: ev })
 }
 // pausa do Telegram: o ritmo aprende e a mudança vai para o registro
 function slowDown(store, seconds, now, severe = false) {

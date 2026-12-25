@@ -1,6 +1,6 @@
 # TG Copy
 
-Copia mensagens de um ou vários chats do Telegram para outro, direto no navegador do celular ou do computador. Não precisa de servidor nem de instalar aplicativo. Versão web atual: **TG Copy 22**.
+Copia mensagens de um ou vários chats do Telegram para outro, direto no navegador do celular ou do computador. Não precisa de servidor nem de instalar aplicativo. Versão web atual: **TG Copy 23**.
 
 ## Sumário
 1. [Antes de começar](#antes-de-começar) · 2. [Publicar](#publicar) · 3. [Primeiro acesso](#primeiro-acesso) · 4. [Como copiar](#como-copiar) · 5. [Opções de envio](#opções-de-envio) · 6. [Velocidade e proteção](#velocidade-e-proteção-da-conta) · 7. [Grupos](#grupos) · 8. [Histórico](#histórico) · 9. [Privacidade](#privacidade-e-segurança) · 10. [Avisos e problemas](#avisos-e-problemas) · 11. [Limites](#limites-conhecidos) · 12. [Para quem programa](#para-quem-programa)
@@ -8,7 +8,8 @@ Copia mensagens de um ou vários chats do Telegram para outro, direto no navegad
 ## Antes de começar
 - Uma conta do Telegram.
 - O **API ID** e o **API Hash**: entre em <https://my.telegram.org> com seu telefone e abra *API development tools*. Eles são pessoais; não compartilhe.
-- Um navegador atualizado.
+- Um navegador atualizado: Chrome ou Edge 111+, Firefox 113+, Safari 16.2+ (iPhone com iOS 16.2+). Escurecer a tela sem o aparelho bloquear depende de suporte do navegador.
+- No iPhone e no iPad, o Safari pode apagar os dados de um site sem uso por cerca de 7 dias. Faça cópia do histórico (aba **Histórico**).
 - Copie apenas conteúdo que você tem direito de copiar.
 
 ## Publicar
@@ -27,6 +28,13 @@ Nunca envie ao GitHub arquivos `.env` ou `.session`, nem a pasta `storage/`.
 4. Digite o código recebido e, se você usa, a senha de duas etapas.
 
 Nas próximas vezes basta a senha do cofre.
+
+## Acessibilidade
+- Funciona no celular e no computador, por toque, mouse ou teclado (setas trocam de aba).
+- Tema claro ou escuro, conforme o aparelho, e zoom do navegador liberado.
+- Rótulos para leitor de tela; a contagem regressiva não é anunciada a cada segundo.
+- Respeita a opção do aparelho de reduzir movimento.
+- Por enquanto, só em português. Se algo dificultar o seu uso, abra uma *issue* (sem dados pessoais).
 
 ## Como copiar
 1. Na aba **Copiar**, escolha uma ou várias **origens** (busque pelo nome ou toque numa **pasta** do seu Telegram) e toque em **Concluir**.
@@ -94,17 +102,41 @@ Coloque vários destinos em um grupo para que a mesma foto ou arquivo, enviado d
 - **Baixar cópia do histórico** e **Importar histórico** levam histórico, grupos e velocidade aprendida para outro aparelho. Faça uma cópia antes de limpar o navegador ou trocar de celular.
 
 ## Privacidade e segurança
-- Não existe servidor do TG Copy: o navegador fala direto com o Telegram.
-- O login e as chaves da API são guardados **cifrados** (AES-GCM) com sua senha.
-- Histórico, grupos e velocidade ficam no navegador **sem cifra** (contêm números de chats e de arquivos, não textos).
-- O **registro de envio** tem só tempos, quantidades, tipos e códigos: sem nomes, números de chat, telefone, textos ou data.
-- **Ocultar nomes** troca nomes de chats e grupos por códigos e continua ligado mesmo depois de fechar o app. Para mostrar de novo é preciso a senha do cofre; 3 erros bloqueiam a tentativa por 5 minutos. Isso protege a tela, não o Telegram: mantenha o celular com senha.
+Não existe servidor do TG Copy, nem anúncios ou estatísticas de uso: o navegador fala direto com o Telegram. O site é hospedado no GitHub Pages, e o GitHub recebe dados técnicos do acesso, como o endereço IP.
+
+### O que fica no seu aparelho
+| Dado | Cifrado? | Como apagar |
+|---|---|---|
+| Login e chaves da API | Sim (AES-GCM, com sua senha) | **Sair deste aparelho** |
+| Histórico (números de chats, mensagens e arquivos, datas de envio) | Não | Aba **Histórico** |
+| Grupos (os nomes que você deu) | Não | Aba **Grupos** |
+| Velocidade aprendida e horários da última hora | Não | Fica para proteger a conta |
+| Preferências e cópia interrompida | Não | **Apagar todos os dados** |
+| Registro de envio (só se você ligar) | Não | **Apagar registro de envio** |
+
+Textos, fotos, nomes de chats e telefone não são gravados.
+
+### Registro de envio
+- **Vem desligado.** Para ligar: aba **Histórico** → **Gravar o registro de envio**.
+- Guarda horários, durações, quantidades, tipos de conteúdo, se o aparelho é móvel e códigos do Telegram.
+- Não guarda nomes, números de chat, telefone, textos nem chaves.
+- Guarda no máximo 5.000 eventos. Os com mais de 30 dias são descartados ao abrir o app ou ao gravar um novo.
+- Não é enviado a ninguém. Só sai do aparelho se você tocar em **Baixar** e compartilhar o arquivo.
+- O arquivo baixado tem um resumo e troca data e horário por segundos desde o primeiro evento.
+
+### O que vai para o seu Telegram
+Se você usar **Guardar nas Mensagens salvas** (ou a opção automática), um arquivo com histórico, grupos e velocidade vai para a sua conta. Ele não tem a cifra da sua senha.
+
+### Cuidados
+- **Ocultar nomes** troca nomes por códigos (os 4 últimos dígitos do número do chat). Para mostrar de novo é preciso a senha; 3 erros bloqueiam por 5 minutos. Protege a tela, não o Telegram.
 - **Bloquear** volta à tela de senha. **Sair deste aparelho** apaga o login e mantém o histórico.
+- **Apagar todos os dados deste aparelho** (aba **Histórico**) é o indicado para aparelho emprestado ou compartilhado. Ficam só a velocidade aprendida e os bloqueios de proteção em andamento.
+- Outros sites publicados no mesmo endereço `usuario.github.io` compartilham o armazenamento do navegador e podem ler o que não é cifrado. Quem publicar o TG Copy deve usar esse endereço só com páginas de confiança.
 
 ## Avisos e problemas
 | Aviso ou situação | O que fazer |
 |---|---|
-| Senha incorreta | Confira a senha. Se esqueceu, limpe os dados do site e entre de novo (o histórico também é apagado) |
+| Senha incorreta | Confira a senha. Se esqueceu, toque em **Esqueci a senha** (apaga também o histórico) |
 | Volte em … (destino suspenso) | Espere o tempo indicado |
 | O Telegram limitou sua conta | Espere; não insista por outro aparelho |
 | O Telegram pediu uma pausa | Não faça nada: a contagem segue sozinha |

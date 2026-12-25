@@ -1,9 +1,11 @@
 import * as ritmo from './ritmo.js'
-import { noteRpc, logEvent, dumpLog, DEFAULTS, keyOf, fit, seal, unseal, copy, METHODS, hkey, entries, matching, remove, merge, dump, legacyKey, adoptLegacy, groups, groupOf, addGroup, removeGroup, setGroup, FILTERS, splitMethod, joinMethod, methodLabel, remembered, parseLink, BACKUP_NAME } from './core.js'
+import { logging, pruneLog, eraseAll, noteRpc, logEvent, dumpLog, DEFAULTS, keyOf, fit, seal, unseal, copy, METHODS, hkey, entries, matching, remove, merge, dump, legacyKey, adoptLegacy, groups, groupOf, addGroup, removeGroup, setGroup, FILTERS, splitMethod, joinMethod, methodLabel, remembered, parseLink, BACKUP_NAME } from './core.js'
 
 const $ = id => document.getElementById(id)
+if (self !== top) { document.body.textContent = 'Abra o TG Copy diretamente, fora de outra página.'; throw Error('frame') }
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n }
-const log = t => { $('log').textContent = t; $('reststatus').textContent = t; drawPace() }
+// a contagem regressiva muda a cada segundo: o leitor de tela não deve repeti-la
+const log = t => { $('log').ariaLive = t.includes('próximo envio em') ? 'off' : 'polite'; $('log').textContent = t; $('reststatus').textContent = t; drawPace() }
 const MODES = {
   subindo: 'Acelerando aos poucos, enquanto o Telegram não reclamar.',
   teto: 'No máximo seguro que o app aprendeu.',
@@ -63,7 +65,7 @@ const exclusive = f => navigator.locks.request('tg-copy', { ifAvailable: true },
 const ask = (label, type = 'text', help = '') => new Promise(ok => {
   $('help').textContent = help; log('')
   $('q').textContent = label; $('ans').type = type; $('ans').value = ''; $('ask').hidden = false; $('ans').focus()
-  $('ask').onsubmit = e => { e.preventDefault(); $('ask').hidden = true; ok($('ans').value) }
+  $('ask').onsubmit = e => { e.preventDefault(); $('ask').hidden = true; const v = $('ans').value; $('ans').value = ''; ok(v) }
 })
 
 // janela de confirmação; com "word", só libera o botão depois de digitada
@@ -172,8 +174,8 @@ function fromLink(link) {
 
 function summary() {
   const to = Number($('to').value)
-  $('pickfrom').textContent = !froms.length ? 'Tocar para escolher a origem' : froms.length === 1 ? name(froms[0]) : `${froms.length} origens escolhidas`
-  $('pickto').textContent = to ? name(to) : 'Tocar para escolher o destino'
+  $('pickfrom').textContent = !froms.length ? 'Escolher a origem' : froms.length === 1 ? name(froms[0]) : `${froms.length} origens escolhidas`
+  $('pickto').textContent = to ? name(to) : 'Escolher o destino'
   // o histórico é lido uma vez só, mesmo com muitas origens
   const all = entries(localStorage), how = new Map(froms.map(id => [id, methodFor(id, all)]))
   $('chosen').replaceChildren(...froms.length > 1 ? froms.map(id => el('div', { className: 'row' },
@@ -263,6 +265,7 @@ function tab(which) {
   for (const t of ['copy', 'groups-tab', 'history']) {
     $(t).hidden = t !== which
     $('tab-' + t).setAttribute('aria-selected', t === which)
+    $('tab-' + t).tabIndex = t === which ? 0 : -1
   }
   render()
 }
@@ -289,7 +292,7 @@ function drawOptions() {
     el('u', { textContent: 'exemplo.com' }),
     f.preview && el('div', { className: 'card', textContent: 'Prévia do link' }),
   ].filter(Boolean))
-  $('menu').replaceChildren(...OPTIONS.map(([key, on, off]) => el('div', { className: 'group', role: 'radiogroup' },
+  $('menu').replaceChildren(...OPTIONS.map(([key, on, off]) => el('div', { className: 'group', role: 'radiogroup', ariaLabel: `${on} ou ${off}` },
     ...[[true, on], [false, off]].map(([value, text]) => el('button', {
       type: 'button', role: 'radio', textContent: text, ariaChecked: String(f[key] === value),
       onclick: () => { draft = fit({ ...draft, [key]: value }, key); drawOptions(); $('menu').querySelector(`[data-k="${key}${value}"]`).focus() },
@@ -312,6 +315,8 @@ $('login').onsubmit = e => { e.preventDefault(); run(async () => {
   if (!saved && await ask('Repita a senha do cofre', 'password', 'Esta senha protege seu login neste aparelho. Ela não pode ser recuperada.') !== pass) throw Error('As senhas não conferem')
   log('Abrindo…')
   const v = saved ? await unseal(pass, saved) : { apiId: Number(await ask('API ID', 'text', 'Entre em my.telegram.org com seu telefone, abra “API development tools” e copie o número api_id.')), apiHash: (await ask('API Hash', 'password', 'Na mesma página, copie o código api_hash.')).trim() }
+  if (!Number.isSafeInteger(v.apiId) || v.apiId <= 0) throw Error('O API ID é um número: confira em my.telegram.org')
+  if (!/^[0-9a-f]{32}$/i.test(v.apiHash)) throw Error('O API Hash tem 32 letras e números: confira em my.telegram.org')
   const { TelegramClient } = await import('@mtcute/web'), core = await import('@mtcute/core'), { MemoryStorage, networkMiddlewares, Dialog, getMarkedPeerId } = core
   ;({ InputMedia, SearchFilters } = core)
   ;({ randomLong } = await import('@mtcute/core/utils.js'))
@@ -509,6 +514,13 @@ addEventListener('storage', e => { if (e.key === 'hide' && !$('app').hidden) { $
 $('tab-copy').onclick = () => tab('copy')
 $('tab-history').onclick = () => tab('history')
 $('tab-groups-tab').onclick = () => tab('groups-tab')
+// setas do teclado trocam de aba
+document.querySelector('[role=tablist]').onkeydown = e => {
+  const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key]
+  if (!step) return
+  const tabs = [...e.currentTarget.children], next = tabs[(tabs.indexOf(e.target) + step + tabs.length) % tabs.length]
+  e.preventDefault(); next.click(); next.focus()
+}
 $('newgroup').onsubmit = e => { e.preventDefault(); edit(() => { addGroup(localStorage, $('gname').value); $('gname').value = ''; log('Grupo criado.') }) }
 $('erasechat').onclick = () => { const chat = Number($('hchat').value); erase(`${name(chat)} de todo o histórico`, { chat }) }
 
@@ -522,7 +534,25 @@ $('exportlog').onclick = () => {
   a.click()
   setTimeout(() => URL.revokeObjectURL(a.href), 10000)
 }
-$('clearlog').onclick = () => { if (confirm('Apagar o registro de envio deste aparelho? O histórico de cópias não é afetado.')) { localStorage.removeItem('ratelog'); log('Registro de envio apagado.') } }
+$('clearlog').onclick = () => run(async () => {
+  if (!await dialog({ title: 'Apagar o registro de envio?', lines: ['O histórico de cópias não é afetado.'], yes: 'Apagar', danger: true })) return
+  localStorage.removeItem('ratelog'); log('Registro de envio apagado.')
+})
+ritmo.state(localStorage) // aprende com um registro antigo antes de ele vencer
+pruneLog(localStorage)
+$('logon').checked = logging(localStorage)
+$('logon').onchange = () => {
+  localStorage.setItem('logon', $('logon').checked ? '1' : '')
+  log($('logon').checked ? 'Registro de envio ligado.' : 'Registro de envio desligado. O que já foi gravado continua até vencer ou ser apagado.')
+}
+// apagar tudo: serve para aparelho emprestado e para quem esqueceu a senha
+const eraseDevice = () => run(() => exclusive(async () => {
+  if (!await dialog({ title: 'Apagar todos os dados deste aparelho?', lines: ['Apaga login, histórico, grupos, registro e preferências. Sem o histórico, uma nova cópia pode repetir mensagens.', 'Nada é apagado no Telegram, inclusive a cópia do histórico nas Mensagens salvas. Encerre também a sessão em Telegram → Configurações → Dispositivos.'], yes: 'Apagar tudo', word: 'APAGAR', danger: true })) return
+  await tg?.call({ _: 'auth.logOut' }).catch(() => {})
+  eraseAll(localStorage); location.reload()
+}))
+$('eraseall').onclick = eraseDevice
+$('forgot').onclick = eraseDevice
 $('import').onchange = () => run(() => exclusive(async () => {
   const file = $('import').files[0]
   $('import').value = ''
@@ -534,7 +564,9 @@ $('import').onchange = () => run(() => exclusive(async () => {
 $('lock').onclick = () => location.reload()
 $('wipe').onclick = () => run(async () => {
   if (!await dialog({ title: 'Sair deste aparelho?', lines: ['Apaga o login do Telegram neste aparelho.', 'O histórico de cópias é mantido.'], yes: 'Sair', danger: true })) return
-  await tg?.call({ _: 'auth.logOut' }).catch(() => {})
-  localStorage.removeItem('vault'); location.reload()
+  const out = await tg?.call({ _: 'auth.logOut' }).then(() => true, () => false)
+  localStorage.removeItem('vault'); localStorage.removeItem('job')
+  if (!out) await dialog({ title: 'Confira no Telegram', lines: ['Não foi possível encerrar a sessão no Telegram. Encerre em Configurações → Dispositivos.'], yes: 'Entendi' })
+  location.reload()
 })
 addEventListener('beforeunload', e => { if (!$('stop').hidden) e.preventDefault() })

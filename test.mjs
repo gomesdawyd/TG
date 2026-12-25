@@ -193,6 +193,7 @@ test('pendência apagada na origem é esquecida', async () => {
 test('registro de envio: só números e códigos, sem dados privados, baixável', async () => {
   const { dumpLog } = await import('./core.js')
   const store = mem(); let calls = 0
+  store.setItem('logon', '1')
   const tg = { async *iterHistory() { yield m(3); yield m(2); yield m(1) },
     async forwardMessagesById() { if (calls++ === 0) throw Object.assign(Error('Maria Silva'), { seconds: 7, text: 'FLOOD_WAIT_7' }) } }
   await copy({ tg, store, key: '111>222>anon', stop: () => false, sleep: async () => {}, from: 'SEGREDO-FROM', to: 'SEGREDO-TO' })
@@ -201,7 +202,7 @@ test('registro de envio: só números e códigos, sem dados privados, baixável'
   assert.deepEqual(ev, ['inicio', 'erro', 'ajuste', 'envio', 'fim'])
   assert.equal(d.eventos[1].cod, 'FLOOD_WAIT_N'); assert.equal(d.eventos[1].s, 7)
   for (const bad of ['111', '222', 'Maria', 'SEGREDO']) assert.ok(!out.includes(bad), bad)
-  const t2 = mem(); await assert.rejects(copy({ tg: { async *iterHistory() { yield m(1) }, async forwardMessagesById() { throw Error('Chat do João') } }, store: t2, key: '1>2>anon', stop: () => false, sleep: async () => {} }))
+  const t2 = mem(); t2.setItem('logon', '1'); await assert.rejects(copy({ tg: { async *iterHistory() { yield m(1) }, async forwardMessagesById() { throw Error('Chat do João') } }, store: t2, key: '1>2>anon', stop: () => false, sleep: async () => {} }))
   assert.ok(!dumpLog(t2).includes('João'))
 })
 
@@ -220,6 +221,7 @@ test('Sessão 93: registro só aceita campos permitidos, com tempo relativo', as
   const { logEvent, dumpLog, BUILD } = await import('./core.js')
   const { readFileSync } = await import('node:fs')
   const store = mem()
+  store.setItem('logon', '1')
   store.setItem('ratelog', JSON.stringify([{ t: 1700000000, e: 'envio', nome: 'Maria', chat: 123456, cod: 'texto livre', modo: 'Maria' }]))
   logEvent(store, { e: 'oculto', telefone: '+5571', tipo: 'Maria' }, () => 1700000009000)
   assert.deepEqual(JSON.parse(dumpLog(store)).eventos, [{ t: 0, e: 'envio' }, { t: 9, e: 'oculto' }])
@@ -229,6 +231,7 @@ test('Sessão 93: registro só aceita campos permitidos, com tempo relativo', as
 test('Sessão 94: pausa curta escondida é vista; falta de espaço não perde o histórico', async () => {
   const { noteRpc, dumpLog, remove } = await import('./core.js')
   const store = mem()
+  store.setItem('logon', '1')
   noteRpc(store, 'messages.getHistory', 'FLOOD_WAIT_5'); assert.equal(ritmo.status(store).rate, 30)
   noteRpc(store, 'messages.sendMedia', undefined); assert.equal(ritmo.status(store).rate, 30)
   noteRpc(store, 'messages.sendMedia', 'FLOOD_WAIT_5'); assert.equal(ritmo.status(store).rate, 26)
@@ -332,6 +335,7 @@ test('ritmo: o que foi aprendido vai junto do histórico e vale o mais cauteloso
 test('aviso de demora não dispara durante a pausa pedida pelo Telegram', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const store = mem(); let first = true
+  store.setItem('logon', '1')
   const tg = { ...fake([1], []), async forwardMessagesById() { if (first) { first = false; throw Object.assign(Error('x'), { seconds: 100, text: 'FLOOD_WAIT_%d' }) } } }
   await copy(base(tg, store, { sleep: async () => { t.mock.timers.tick(40000) } }))
   const ev = JSON.parse(store.getItem('ratelog'))
@@ -443,4 +447,29 @@ test('links de mensagem, tipos de mídia e o último jeito do caminho', () => {
   assert.equal(joinMethod('anon', ['video', 'photo']), 'anon+photo.video')
   assert.equal(joinMethod('text', ['photo']), 'text')
   assert.equal(remembered([{ from: 1, to: 2, method: 'fwd', at: 1 }, { from: 1, to: 2, method: 'anon', at: 9 }], 1, 2), 'anon')
+})
+
+test('Sessão 99: registro desligado por padrão, vence em 30 dias e resiste a lixo', async () => {
+  const { logEvent, dumpLog, pruneLog, LOG_DAYS } = await import('./core.js')
+  const store = mem(), now = 1e12, old = now / 1000 - (LOG_DAYS + 1) * 86400
+  logEvent(store, { e: 'envio', n: 1 }, () => now)
+  assert.equal(store.getItem('ratelog'), null)
+  store.setItem('logon', '1'); store.setItem('ratelog', '{}')
+  logEvent(store, { e: 'envio', n: 3 }, () => now)
+  assert.deepEqual(JSON.parse(dumpLog(store)).resumo, { envios: 1, mensagens: 3, pausas: 0, erros: {} })
+  store.setItem('ratelog', JSON.stringify([{ t: old, e: 'envio' }]))
+  pruneLog(store, now)
+  assert.equal(store.getItem('ratelog'), null)
+})
+test('Sessão 99: apagar tudo remove os dados do app e mantém a proteção da conta', async () => {
+  const { eraseAll } = await import('./core.js')
+  const o = { vault: 'x', hist: '{}', groups: '[]', job: '{}', 'cool:1': '1', 'cool:2': '9000', quarantine: '9000', ritmo: '{}', outro: 'de outro site' }
+  const store = { get length() { return Object.keys(o).length }, key: i => Object.keys(o)[i], getItem: k => o[k] ?? null, removeItem: k => { delete o[k] } }
+  eraseAll(store, 5000)
+  assert.deepEqual(Object.keys(o).sort(), ['cool:2', 'outro', 'quarantine', 'ritmo'])
+})
+test('Sessão 99: importar descarta campos desconhecidos', () => {
+  const store = mem()
+  merge(store, JSON.stringify({ tgcopy: 1, hist: { '1>2>anon': { last: 1, count: 1, pend: [], nome: 'Maria' } } }))
+  assert.ok(!dump(store).includes('Maria'))
 })
