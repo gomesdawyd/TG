@@ -1,7 +1,8 @@
 <!doctype html>
 <html lang="pt-BR">
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#2481cc">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; connect-src 'self' wss://*.web.telegram.org; base-uri 'none'; form-action 'none'">
 <title>TG Copy</title>
 <style>:root{color-scheme:light dark;--line:color-mix(in srgb,CanvasText 18%,Canvas);--accent:#1d6fd1;--danger:#c0362c}
@@ -41,8 +42,33 @@ dialog::backdrop{background:#0008}dialog p{overflow-wrap:anywhere}
 #away{font-size:.9rem;margin:.4rem 0;border-left:4px solid var(--accent);padding-left:.5rem}
 .speed{margin:.3rem 0}.speed b{font-size:2.4rem;font-variant-numeric:tabular-nums;color:var(--accent);margin-right:.3rem}#rsit{margin:.2rem 0 .5rem}#pace small{display:block;opacity:.8}
 #ruse{-webkit-appearance:none;appearance:none;height:.5rem;border:0;border-radius:1rem;overflow:hidden;background:var(--line)}#ruse::-webkit-progress-bar{background:var(--line)}#ruse::-webkit-progress-value{background:var(--accent)}#ruse::-moz-progress-bar{background:var(--accent)}
+/* TG Copy 20 */
+:root{--accent:#2481cc;--soft:color-mix(in srgb,var(--accent) 9%,Canvas);--line:color-mix(in srgb,CanvasText 13%,Canvas)}
+body{line-height:1.45;padding-bottom:calc(1rem + env(safe-area-inset-bottom));-webkit-tap-highlight-color:transparent}
+h1{display:flex;align-items:center;gap:.6rem;font-size:1.35rem;margin:.2rem 0 1rem}
+h1::before{content:"➤";display:grid;place-items:center;width:2.2rem;height:2.2rem;border-radius:.7rem;background:linear-gradient(135deg,#37aee2,#1e6fb8);color:#fff;font-size:1rem}
+button,.file,input,select{border-radius:.8rem;min-height:3rem}
+button:active:not(:disabled){transform:scale(.98)}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.tabs{position:sticky;top:0;z-index:2;background:var(--soft);padding:.3rem;border-radius:1rem;gap:.3rem}
+.tabs button{border:0;margin:0;min-height:2.6rem;background:transparent;font-weight:600}
+.tabs [aria-selected=true]{background:var(--accent);box-shadow:0 2px 8px #0003}
+#form{border:1px solid var(--line);border-radius:1.1rem;padding:.2rem .9rem .9rem;margin:.8rem 0;box-shadow:0 4px 18px #0000000f}
+#form label{font-weight:600;font-size:.9rem}
+.choice{position:relative;padding-right:2rem;background:var(--soft);border-color:transparent}
+.choice::after{content:"›";position:absolute;right:.8rem;top:50%;translate:0 -50%;font-size:1.5rem;opacity:.5}
+.bar{background:var(--soft);border-color:transparent;border-left:4px solid var(--accent)}
+.primary{font-weight:700}
+article,.box{border-radius:1.1rem;box-shadow:0 4px 18px #0000000f}
+summary{cursor:pointer;padding:.4rem 0}
+#info:empty,#log:empty{display:none}
+#info{background:var(--soft);border-radius:.8rem;padding:.6rem .8rem;font-size:.92rem}
+#status{bottom:env(safe-area-inset-bottom);z-index:3}
+#log{background:var(--soft);border:1px solid var(--line);border-radius:.8rem;padding:.6rem .8rem}
+.speed b{font-size:2.8rem}
+dialog{border-radius:1.2rem;box-shadow:0 12px 40px #0005}
 </style>
-<h1>TG Copy 19</h1>
+<h1>TG Copy 20</h1>
 <form id="login"><label for="pass">Senha do cofre (12 ou mais caracteres)</label><input id="pass" type="password" autocomplete="current-password"><button class="primary">Abrir</button></form>
 <form id="ask" hidden><label id="q" for="ans"></label><p id="help"></p><input id="ans" autocomplete="off"><button class="primary">OK</button></form>
 <main id="app" hidden>

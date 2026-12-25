@@ -170,8 +170,8 @@ const mediaKey = raw => { const x = raw.media?.document ?? raw.media?.photo; ret
 const unanswered = ({ media: x }) => !!(x?._ === 'messageMediaPoll' && x.poll?.quiz && !x.poll.creator && x.results && !x.results.min && !x.results.results?.some(r => r.chosen || r.correct))
 
 // envio remontado: a mensagem vai como nova, lida de novo agora (a referência da mídia expira)
-async function rebuild({ tg, from, to, ids, how, randomId }) {
-  const msgs = (await tg.getMessages(from, ids)).filter(Boolean).map(m => m.raw)
+async function rebuild({ get, tg, from, to, ids, how, randomId }) {
+  const msgs = (await get(ids)).filter(Boolean).map(m => m.raw)
   const entities = r => (r.entities ?? []).filter(e => e._ !== 'messageEntityMentionName')
   const file = r => {
     const kind = r.media?._ === 'messageMediaPhoto' ? 'photo' : r.media?._ === 'messageMediaDocument' ? 'document' : null
@@ -211,7 +211,7 @@ const ITEM_ERROR = /MESSAGE_ID_INVALID|MSG_ID_INVALID|MEDIA_EMPTY|MEDIA_INVALID|
 const DAY = 86400000
 // Sessão 90: registro de ritmo para ajuste futuro, BAIXADO pela pessoa. Só números e códigos
 // de erro do Telegram: nunca nomes, IDs de chat, telefone, textos de mensagem ou chaves.
-export const BUILD = 19
+export const BUILD = 20
 const LOG_MAX = 5000
 // Sessão 93: lista fechada. Campo ou valor fora dela não é gravado nem exportado.
 const NUM = 't v total lvl n ms gap lo hi s rec15 http enviadas repetidas recusadas pendentes lidas leitura dur tentativa texto foto arquivo enquete outro velocidade teto cota hora de para espera'.split(' ')
@@ -342,6 +342,16 @@ export async function copy({ tg, from, to, method = 'anon', key, store, startAft
   for (const m of msgs) counts[kinds.get(m.id)] = (counts[kinds.get(m.id)] ?? 0) + 1
   const began = now(), dur = () => Math.round((now() - began) / 1000)
   logEvent(store, { e: 'inicio', v: BUILD, modo: method, total, lidas: msgs.length, pendentes: rec.pend.flat().length, leitura, velocidade: ritmo.status(store, now()).rate, movel: globalThis.navigator?.userAgentData?.mobile, ...counts }, now)
+  // envio remontado: lê até 100 de uma vez (metade dos pedidos); vale 10 min, pois a referência da mídia expira
+  const cache = new Map()
+  const get = async ids => {
+    if (ids.some(id => !(now() - cache.get(id)?.at < 600000))) {
+      const want = [...new Set([...ids, ...queue.flat(2)])].slice(0, 100)
+      const found = await tg.getMessages(from, want), at = now()
+      want.forEach((id, i) => cache.set(id, { m: found[i], at }))
+    }
+    return ids.map(id => cache.get(id).m)
+  }
   // devolve os IDs que de fato saíram, ou null se foi parado
   const send = async ids => {
     const full = ritmo.room(store, now())
@@ -350,7 +360,7 @@ export async function copy({ tg, from, to, method = 'anon', key, store, startAft
     await pause(Number(store.getItem('next') || 0) - now())
     if (stop()) return null
     const t0 = now()
-    const { sent, steps } = how.rebuild ? await rebuild({ tg, from, to, ids, how, randomId })
+    const { sent, steps } = how.rebuild ? await rebuild({ get, tg, from, to, ids, how, randomId })
       : { sent: ids, steps: [() => tg.forwardMessagesById({ fromChatId: from, toChatId: to, messages: ids, ...how.params })] }
     let tries = 0
     for (let n = 0; n < steps.length;) {

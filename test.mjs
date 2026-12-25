@@ -357,3 +357,11 @@ test('Sessão 97: pausa longa ganha folga antes de tentar de novo', async () => 
   try { await copy({ tg, store: mem(), key: '1>2>anon', stop: () => false, now: () => clock, sleep: async ms => { clock += ms } }) } finally { Date.now = real }
   assert.ok((times[1] - times[0]) / 1000 >= 1185 + 290, String(times))
 })
+
+test('Sessão 98: envio remontado lê em bloco', async () => {
+  let reads = 0, sends = 0
+  const msg = id => ({ id, raw: { _: 'message', id, message: 'oi' } })
+  const tg = { async *iterHistory() { yield msg(3); yield msg(2); yield msg(1) }, async getMessages(_, ids) { reads++; return ids.map(msg) }, async call() { sends++ } }
+  await copy({ tg, store: mem(), from: 1, to: 2, method: 'plain', key: '1>2>plain', randomId: () => 1, stop: () => false, sleep: async () => {} })
+  assert.deepEqual([reads, sends], [1, 3])
+})
