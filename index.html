@@ -2,7 +2,8 @@
 <html lang="pt-BR">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#2481cc">
+<meta name="theme-color" content="#1d6fb8">
+<meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; connect-src 'self' wss://*.web.telegram.org; base-uri 'none'; form-action 'none'">
 <title>TG Copy</title>
 <style>:root{color-scheme:light dark;--line:color-mix(in srgb,CanvasText 18%,Canvas);--accent:#1d6fd1;--danger:#c0362c}
@@ -43,7 +44,8 @@ dialog::backdrop{background:#0008}dialog p{overflow-wrap:anywhere}
 .speed{margin:.3rem 0}.speed b{font-size:2.4rem;font-variant-numeric:tabular-nums;color:var(--accent);margin-right:.3rem}#rsit{margin:.2rem 0 .5rem}#pace small{display:block;opacity:.8}
 #ruse{-webkit-appearance:none;appearance:none;height:.5rem;border:0;border-radius:1rem;overflow:hidden;background:var(--line)}#ruse::-webkit-progress-bar{background:var(--line)}#ruse::-webkit-progress-value{background:var(--accent)}#ruse::-moz-progress-bar{background:var(--accent)}
 /* TG Copy 20 */
-:root{--accent:#2481cc;--soft:color-mix(in srgb,var(--accent) 9%,Canvas);--line:color-mix(in srgb,CanvasText 13%,Canvas)}
+/* Sessão 99: contraste mínimo de 4,5:1 nos dois temas */
+:root{--accent:#1d6fb8;--accent-text:#1a64a8;--danger-text:#b3261e;--soft:color-mix(in srgb,var(--accent) 9%,Canvas);--line:color-mix(in srgb,CanvasText 13%,Canvas)}
 body{line-height:1.45;padding-bottom:calc(1rem + env(safe-area-inset-bottom));-webkit-tap-highlight-color:transparent}
 h1{display:flex;align-items:center;gap:.6rem;font-size:1.35rem;margin:.2rem 0 1rem}
 h1::before{content:"➤";display:grid;place-items:center;width:2.2rem;height:2.2rem;border-radius:.7rem;background:linear-gradient(135deg,#37aee2,#1e6fb8);color:#fff;font-size:1rem}
@@ -67,6 +69,9 @@ summary{cursor:pointer;padding:.4rem 0}
 #log{background:var(--soft);border:1px solid var(--line);border-radius:.8rem;padding:.6rem .8rem}
 .speed b{font-size:2.8rem}
 dialog{border-radius:1.2rem;box-shadow:0 12px 40px #0005}
+/* Sessão 99 */
+@media (prefers-color-scheme:dark){:root{--accent-text:#74bdf2;--danger-text:#ff8a80}}
+@media (prefers-reduced-motion:reduce){button:active:not(:disabled){transform:none}}
 /* TG Copy 22 */
 .check{display:flex;align-items:center;gap:.5rem;margin:.5rem 0;font-weight:400}.check input{margin:0}#form .check{font-weight:400}
 #kinds{display:grid;grid-template-columns:1fr 1fr;column-gap:.6rem}
@@ -75,14 +80,16 @@ dialog{border-radius:1.2rem;box-shadow:0 12px 40px #0005}
 #list [aria-pressed=true]{font-weight:700;color:var(--accent)}#list [aria-pressed=true]::before{content:"✓ "}
 #q2,#pclose{flex:none}
 .to{margin:1.2rem 0 .2rem}
+.link,.row button{color:var(--danger-text)}.speed b,.bar small,#bubble b,#list [aria-pressed=true]{color:var(--accent-text)}#menu button::before{color:var(--accent-text)}
 </style>
-<h1>TG Copy 22</h1>
-<form id="login"><label for="pass">Senha do cofre (12 ou mais caracteres)</label><input id="pass" type="password" autocomplete="current-password"><button class="primary">Abrir</button></form>
+<h1>TG Copy 23</h1>
+<noscript><p>O TG Copy precisa do JavaScript ligado no navegador.</p></noscript>
+<form id="login"><label for="pass">Senha do cofre (12 ou mais caracteres)</label><input id="pass" type="password" autocomplete="current-password"><button class="primary">Abrir</button><button type="button" id="forgot" class="link">Esqueci a senha</button></form>
 <form id="ask" hidden><label id="q" for="ans"></label><p id="help"></p><input id="ans" autocomplete="off"><button class="primary">OK</button></form>
 <main id="app" hidden>
-<nav class="tabs" role="tablist"><button id="tab-copy" role="tab">Copiar</button><button id="tab-groups-tab" role="tab">Grupos</button><button id="tab-history" role="tab">Histórico</button></nav>
+<nav class="tabs" role="tablist"><button id="tab-copy" role="tab" aria-controls="copy">Copiar</button><button id="tab-groups-tab" role="tab" aria-controls="groups-tab">Grupos</button><button id="tab-history" role="tab" aria-controls="history">Histórico</button></nav>
 <label><input id="hide" type="checkbox">Ocultar nomes (mostrar pede a senha)</label>
-<section id="copy">
+<section id="copy" role="tabpanel" aria-labelledby="tab-copy">
 <fieldset id="form">
 <label for="pickfrom">1. De onde (uma ou várias origens)</label><button type="button" id="pickfrom" class="choice"></button><div id="chosen"></div>
 <label for="how">2. Como enviar</label><input id="method" type="hidden" value="anon"><button type="button" id="how" class="bar">Opções de envio<small id="howtext"></small></button>
@@ -101,17 +108,17 @@ dialog{border-radius:1.2rem;box-shadow:0 12px 40px #0005}
 <p id="away" hidden></p>
 <div class="box" id="pace"><h2>Velocidade automática</h2><p class="speed"><b id="rnum"></b> mensagens por minuto</p><p id="rsit"></p><progress id="ruse" aria-label="Envios na última hora"></progress><small id="rtext"></small></div>
 </section>
-<section id="groups-tab" hidden>
+<section id="groups-tab" role="tabpanel" aria-labelledby="tab-groups-tab" hidden>
 <p>Destinos no mesmo grupo não recebem a mesma foto ou arquivo duas vezes, se enviados do mesmo jeito. Textos podem se repetir.</p>
 <form id="newgroup" class="box"><label for="gname">Novo grupo</label><input id="gname" maxlength="40" placeholder="Nome do grupo" autocomplete="off"><button class="primary">Criar grupo</button></form>
 <p id="nogroups">Nenhum grupo ainda.</p>
 <div id="groups"></div>
 </section>
-<section id="history" hidden>
+<section id="history" role="tabpanel" aria-labelledby="tab-history" hidden>
 <p id="empty">Nada registrado ainda.</p>
 <div id="hchatbox" class="box"><h2>Apagar um chat de todo o histórico</h2><select id="hchat" aria-label="Chat"></select><button id="erasechat" class="danger">Apagar este chat</button></div>
 <div id="routes"></div>
-<div class="box"><h2>Guardar no seu Telegram</h2><p>O histórico, os grupos e a velocidade aprendida vão para as suas Mensagens salvas. Em outro aparelho, entre e toque em Restaurar.</p><button id="cloudsave" class="primary">Guardar nas Mensagens salvas</button><button id="cloudload">Restaurar das Mensagens salvas</button><label class="check"><input id="cloudauto" type="checkbox">Guardar sozinho ao fim de cada cópia</label></div><div class="box"><h2>Levar para outro aparelho</h2><button id="export">Baixar cópia do histórico</button><label class="file">Importar histórico<input id="import" type="file" accept=".json,application/json"></label></div><div class="box"><h2>Registro de envio (para ajustes)</h2><p>Só tempos, quantidades, tipos de conteúdo e códigos do Telegram, sem data ou horário. Não tem nomes, números de chat, telefone nem textos.</p><button id="exportlog">Baixar registro de envio</button><button id="clearlog">Apagar registro de envio</button></div>
+<div class="box"><h2>Guardar no seu Telegram</h2><p>O histórico, os grupos e a velocidade aprendida vão para as suas Mensagens salvas. Em outro aparelho, entre e toque em Restaurar.</p><button id="cloudsave" class="primary">Guardar nas Mensagens salvas</button><button id="cloudload">Restaurar das Mensagens salvas</button><label class="check"><input id="cloudauto" type="checkbox">Guardar sozinho ao fim de cada cópia</label></div><div class="box"><h2>Levar para outro aparelho</h2><button id="export">Baixar cópia do histórico</button><label class="file">Importar histórico<input id="import" type="file" accept=".json,application/json"></label></div><div class="box"><h2>Registro de envio (opcional)</h2><p>Ajuda a ajustar a velocidade do app. Guarda horários, quantidades, tipos de conteúdo, se o aparelho é móvel e códigos do Telegram. Não guarda nomes, números de chat, telefone nem textos. Fica só neste aparelho, por até 30 dias. O arquivo baixado não traz data nem horário.</p><label class="check"><input id="logon" type="checkbox">Gravar o registro de envio</label><button id="exportlog">Baixar registro de envio</button><button id="clearlog">Apagar registro de envio</button></div><div class="box"><h2>Privacidade</h2><p>Apaga deste aparelho o login, o histórico, os grupos e o registro.</p><button id="eraseall" class="danger">Apagar todos os dados deste aparelho</button></div>
 </section>
 <details><summary>Ajuda</summary><p><b>Copiar:</b> escolha uma ou várias origens, o jeito de enviar e o destino. <b>Parar</b> é seguro. Para começar de uma mensagem, toque nela no Telegram, copie o link e cole na busca de origem. <b>Grupos:</b> destinos do mesmo grupo não repetem fotos e arquivos. <b>Histórico:</b> o que o app lembra de ter enviado; apagar pode causar repetições.</p><p><b>Velocidade:</b> não precisa configurar. O app acelera devagar quando está tudo bem, recua quando o Telegram pede pausa e lembra disso nas próximas cópias.</p></details>
 <button id="lock">Bloquear</button>
